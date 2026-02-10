@@ -186,12 +186,21 @@ impl State {
         let pixels = Pixels::new(final_width, final_height, surface_texture)?;
         
         // Start the camera
-        camera.start(0).ok();
+        if let Err(e) = camera.start(0) {
+            eprintln!("Warning: Failed to start camera: {:?}", e);
+        } else {
+            println!("Camera started successfully");
+        }
         
         // Set initial visibility based on config
         if config.start_minimized {
             window.set_visible(false);
         }
+        
+        // Request initial redraw to ensure window is displayed
+        window.request_redraw();
+        
+        println!("Window created with size: {}x{}", final_width, final_height);
         
         Ok(Self {
             camera,
@@ -371,7 +380,15 @@ impl State {
                         }
                     }
                     Ok(None) => {
-                        // No frame available yet, skip rendering
+                        // No frame available yet, render black screen
+                        let frame_buffer = pixels.frame_mut();
+                        for chunk in frame_buffer.chunks_exact_mut(4) {
+                            chunk[0] = 0;
+                            chunk[1] = 0;
+                            chunk[2] = 0;
+                            chunk[3] = 255;
+                        }
+                        pixels.render().ok();
                     }
                     Err(e) => {
                         eprintln!("Error getting frame: {:?}", e);
@@ -391,8 +408,20 @@ impl State {
     }
 
     fn handle_event(&mut self, event: Event<AppEvent>, control_flow: &mut ControlFlow) {
-        // Use Wait to reduce CPU usage - the loop will wake up on events
-        *control_flow = ControlFlow::Wait;
+        // Use Poll for smooth video rendering
+        *control_flow = ControlFlow::Poll;
+        
+        // Process GTK events on Linux (must be on main thread, non-blocking)
+        #[cfg(target_os = "linux")]
+        {
+            for _ in 0..5 {
+                if !gtk::events_pending() {
+                    break;
+                }
+                // Use main_iteration_do(false) for non-blocking iteration
+                gtk::main_iteration_do(false);
+            }
+        }
         
         // Poll for tray menu events (non-blocking)
         if let Some(tray) = &self.tray {
@@ -452,12 +481,10 @@ impl State {
                 self.render_frame();
             }
             Event::RedrawEventsCleared => {
-                // Request redraw only if streaming and window is visible
+                // Request redraw if streaming
                 if self.camera.is_streaming() {
                     if let Some(window) = &self.window {
-                        if window.is_visible().unwrap_or(false) {
-                            window.request_redraw();
-                        }
+                        window.request_redraw();
                     }
                 }
             }
