@@ -1,12 +1,12 @@
 use anyhow::Result;
-use pixels::{Pixels, SurfaceTexture};
+use pixels::Pixels;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use winit::{
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
     window::Window,
 };
 
@@ -32,14 +32,14 @@ pub struct Application {
 
 impl Application {
     pub fn new() -> Result<Self> {
-        let event_loop = Some(EventLoop::with_user_event());
+        let event_loop = Some(EventLoopBuilder::with_user_event().build());
         Ok(Self { event_loop })
     }
 
     pub fn run(self) {
         let event_loop = self.event_loop.unwrap();
         
-        let mut state = State::new().unwrap();
+        let mut state = State::new(&event_loop).unwrap();
         
         event_loop.run(move |event, _, control_flow| {
             state.handle_event(event, control_flow);
@@ -49,19 +49,18 @@ impl Application {
 
 struct State {
     camera: CameraManager,
-    config: ConfigManager,
-    tray: Option<TrayManager>,
-    hotkeys: Option<HotkeyManager>,
+    _config: ConfigManager,
+    _tray: Option<TrayManager>,
+    _hotkeys: Option<HotkeyManager>,
     window: Option<Arc<Window>>,
     pixels: Option<Pixels>,
     always_on_top: Arc<AtomicBool>,
     quit_requested: Arc<AtomicBool>,
-    event_proxy: EventLoop<AppEvent>,
     available_cameras: Vec<String>,
 }
 
 impl State {
-    fn new() -> Result<Self> {
+    fn new(event_loop: &EventLoop<AppEvent>) -> Result<Self> {
         let camera = CameraManager::new()?;
         let available_cameras = camera
             .available_cameras()
@@ -72,72 +71,46 @@ impl State {
         let always_on_top = Arc::new(AtomicBool::new(false));
         let quit_requested = Arc::new(AtomicBool::new(false));
         
-        Ok(Self {
-            camera,
-            config: ConfigManager::new(),
-            tray: None,
-            hotkeys: None,
-            window: None,
-            pixels: None,
-            always_on_top: always_on_top.clone(),
-            quit_requested,
-            event_proxy: EventLoop::with_user_event(),
-            available_cameras,
-        })
-    }
-
-    fn setup(&mut self, event_loop: &EventLoop<AppEvent>) -> Result<()> {
-        let window = Arc::new(Window::new(&event_loop)?);
-        
-        self.window = Some(window.clone());
-        
-        self.init_pixels(window)?;
-        
         let proxy = event_loop.create_proxy();
-        self.event_proxy = EventLoop::with_user_event();
-        
-        let current_index = self.camera.current_camera_index();
-        let is_streaming = self.camera.is_streaming();
-        let always_on_top = self.always_on_top.load(Ordering::SeqCst);
+        let current_index = camera.current_camera_index();
+        let is_streaming = camera.is_streaming();
+        let always_on_top_value = always_on_top.load(Ordering::SeqCst);
         
         let event_callback = Box::new(move |tray_event: TrayEvent| {
             let _ = proxy.send_event(match tray_event {
                 TrayEvent::Show => AppEvent::ShowWindow,
                 TrayEvent::Hide => AppEvent::HideWindow,
                 TrayEvent::ToggleCamera => AppEvent::ToggleCamera,
-                TrayEvent::ToggleAlwaysOnTop => AppEvent::SetAlwaysOnTop(!always_on_top),
+                TrayEvent::ToggleAlwaysOnTop => AppEvent::SetAlwaysOnTop(!always_on_top_value),
                 TrayEvent::SelectCamera(index) => AppEvent::SelectCamera(index),
                 TrayEvent::Quit => AppEvent::Quit,
             });
         });
         
         let tray = TrayManager::new(
-            &self.available_cameras,
+            &available_cameras,
             current_index,
             is_streaming,
-            always_on_top,
+            always_on_top_value,
             event_callback,
         )?;
-        self.tray = Some(tray);
         
         let hotkey_proxy = event_loop.create_proxy();
         let hotkeys = HotkeyManager::new(move || {
             let _ = hotkey_proxy.send_event(AppEvent::ToggleCamera);
         })?;
-        self.hotkeys = Some(hotkeys);
         
-        Ok(())
-    }
-
-    fn init_pixels(&mut self, window: Arc<Window>) -> Result<()> {
-        let width = 640;
-        let height = 480;
-        
-        let surface_texture = SurfaceTexture::new(width, height, &*window);
-        let pixels = Pixels::new(width, height, surface_texture)?;
-        
-        self.pixels = Some(pixels);
-        Ok(())
+        Ok(Self {
+            camera,
+            _config: ConfigManager::new(),
+            _tray: Some(tray),
+            _hotkeys: Some(hotkeys),
+            window: None,
+            pixels: None,
+            always_on_top,
+            quit_requested,
+            available_cameras,
+        })
     }
 
     fn render_frame(&mut self) {
@@ -256,49 +229,6 @@ impl State {
                 }
             }
             AppEvent::Quit => {
-                self.quit_requested.store(true, Ordering::SeqCst);
-                let _ = self.camera.stop();
-                if let Some(window) = &self.window {
-                    window.set_visible(false);
-                }
-            }
-        }
-    }
-
-    fn handle_tray_event(&mut self, event: crate::tray::TrayEvent) {
-        match event {
-            crate::tray::TrayEvent::Show => {
-                if let Some(window) = &self.window {
-                    window.set_visible(true);
-                }
-            }
-            crate::tray::TrayEvent::Hide => {
-                if let Some(window) = &self.window {
-                    window.set_visible(false);
-                }
-            }
-            crate::tray::TrayEvent::ToggleCamera => {
-                let _ = self.camera.toggle();
-                if let Some(window) = &self.window {
-                    window.request_redraw();
-                }
-            }
-            crate::tray::TrayEvent::ToggleAlwaysOnTop => {
-                let enabled = !self.always_on_top.load(Ordering::SeqCst);
-                self.always_on_top.store(enabled, Ordering::SeqCst);
-                if let Some(window) = &self.window {
-                    set_always_on_top(window, enabled);
-                }
-            }
-            crate::tray::TrayEvent::SelectCamera(index) => {
-                if index < self.available_cameras.len() {
-                    let _ = self.camera.set_camera(index);
-                    if let Some(window) = &self.window {
-                        window.request_redraw();
-                    }
-                }
-            }
-            crate::tray::TrayEvent::Quit => {
                 self.quit_requested.store(true, Ordering::SeqCst);
                 let _ = self.camera.stop();
                 if let Some(window) = &self.window {

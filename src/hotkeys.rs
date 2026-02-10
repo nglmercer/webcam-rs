@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rdev::{listen, Event, EventType, Key};
+use rdev::{listen, EventType, Key};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,

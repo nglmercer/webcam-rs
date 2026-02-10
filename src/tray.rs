@@ -4,15 +4,21 @@ use tray_icon::{
     TrayIconBuilder,
 };
 
+#[allow(dead_code)]
 const ID_SHOW: &str = "show";
+#[allow(dead_code)]
 const ID_HIDE: &str = "hide";
+#[allow(dead_code)]
 const ID_TOGGLE_CAMERA: &str = "toggle_camera";
+#[allow(dead_code)]
 const ID_ALWAYS_ON_TOP: &str = "always_on_top";
+#[allow(dead_code)]
 const ID_QUIT: &str = "quit";
 
 pub type TrayEventCallback = Box<dyn Fn(TrayEvent) + Send>;
 
 #[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)]
 pub enum TrayEvent {
     Show,
     Hide,
@@ -24,10 +30,15 @@ pub enum TrayEvent {
 
 pub struct TrayManager {
     _tray_icon: tray_icon::TrayIcon,
+    #[allow(dead_code)]
     event_callback: Option<TrayEventCallback>,
+    #[allow(dead_code)]
     camera_names: Vec<String>,
+    #[allow(dead_code)]
     current_camera_index: usize,
+    #[allow(dead_code)]
     is_streaming: bool,
+    #[allow(dead_code)]
     always_on_top: bool,
 }
 
@@ -109,6 +120,7 @@ impl TrayManager {
         Ok(tray_menu)
     }
 
+    #[allow(dead_code)]
     pub fn handle_menu_event(&self, id: &str) -> Option<TrayEvent> {
         match id {
             ID_SHOW => Some(TrayEvent::Show),
@@ -129,6 +141,7 @@ impl TrayManager {
         }
     }
 
+    #[allow(dead_code)]
     pub fn trigger_callback(&self, event: TrayEvent) {
         if let Some(callback) = &self.event_callback {
             callback(event);

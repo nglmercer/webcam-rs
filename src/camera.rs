@@ -9,6 +9,7 @@ use image::RgbImage;
 
 #[derive(Debug, Clone)]
 pub struct CameraInfo {
+    #[allow(dead_code)]
     pub index: usize,
     pub name: String,
 }
@@ -80,7 +81,7 @@ impl CameraManager {
     }
 
     pub fn start(&mut self, index: usize) -> Result<()> {
-        self.stop();
+        let _ = self.stop();
 
         if index >= self.available_cameras.len() {
             anyhow::bail!("Camera index {} out of bounds", index);
