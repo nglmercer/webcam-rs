@@ -5,7 +5,7 @@ use std::sync::{
     Arc,
 };
 use winit::{
-    dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
+    dpi::{LogicalSize, PhysicalPosition},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
     window::{Window, WindowBuilder},
@@ -29,6 +29,13 @@ pub enum AppEvent {
     MoveWindowLeft,
     MoveWindowRight,
     Quit,
+}
+
+enum WindowPosition {
+    Top,
+    Bottom,
+    Left,
+    Right,
 }
 
 pub struct Application {
@@ -138,6 +145,53 @@ impl State {
             quit_requested,
             available_cameras,
         })
+    }
+
+    fn move_window_to_position(&self, position: WindowPosition) {
+        if let Some(window) = &self.window {
+            let monitor = window.current_monitor().unwrap_or_else(|| {
+                window.available_monitors().next().unwrap()
+            });
+            
+            let monitor_size = monitor.size();
+            let monitor_pos = monitor.position();
+            
+            let window_size = window.outer_size();
+            let window_width = window_size.width as i32;
+            let window_height = window_size.height as i32;
+            
+            let monitor_width = monitor_size.width as i32;
+            let monitor_height = monitor_size.height as i32;
+            
+            let new_pos = match position {
+                WindowPosition::Top => {
+                    PhysicalPosition::new(
+                        monitor_pos.x + (monitor_width - window_width) / 2,
+                        monitor_pos.y,
+                    )
+                }
+                WindowPosition::Bottom => {
+                    PhysicalPosition::new(
+                        monitor_pos.x + (monitor_width - window_width) / 2,
+                        monitor_pos.y + monitor_height - window_height,
+                    )
+                }
+                WindowPosition::Left => {
+                    PhysicalPosition::new(
+                        monitor_pos.x,
+                        monitor_pos.y + (monitor_height - window_height) / 2,
+                    )
+                }
+                WindowPosition::Right => {
+                    PhysicalPosition::new(
+                        monitor_pos.x + monitor_width - window_width,
+                        monitor_pos.y + (monitor_height - window_height) / 2,
+                    )
+                }
+            };
+            
+            window.set_outer_position(new_pos);
+        }
     }
 
     fn render_frame(&mut self) {
@@ -287,24 +341,16 @@ impl State {
                 }
             }
             AppEvent::MoveWindowTop => {
-                if let Some(window) = &self.window {
-                    self.move_window_to_position(WindowPosition::Top);
-                }
+                self.move_window_to_position(WindowPosition::Top);
             }
             AppEvent::MoveWindowBottom => {
-                if let Some(window) = &self.window {
-                    self.move_window_to_position(WindowPosition::Bottom);
-                }
+                self.move_window_to_position(WindowPosition::Bottom);
             }
             AppEvent::MoveWindowLeft => {
-                if let Some(window) = &self.window {
-                    self.move_window_to_position(WindowPosition::Left);
-                }
+                self.move_window_to_position(WindowPosition::Left);
             }
             AppEvent::MoveWindowRight => {
-                if let Some(window) = &self.window {
-                    self.move_window_to_position(WindowPosition::Right);
-                }
+                self.move_window_to_position(WindowPosition::Right);
             }
             AppEvent::Quit => {
                 self.quit_requested.store(true, Ordering::SeqCst);

@@ -105,11 +105,12 @@ impl CameraManager {
                         let height = res.height_y as u32;
                         
                         // Convert the decoded buffer to RgbImage
-                        let buffer = decoded.as_ref();
+                        // decoded is an ImageBuffer, get the raw bytes
+                        let raw_bytes: &[u8] = &decoded;
                         let img_buf: RgbImage = ImageBuffer::from_raw(
                             width,
                             height,
-                            buffer.to_vec(),
+                            raw_bytes.to_vec(),
                         ).unwrap_or_else(|| {
                             RgbImage::new(width, height)
                         });

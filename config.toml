@@ -1,0 +1,21 @@
+# Webcam Viewer Configuration
+# This file will be automatically created at ~/.config/webcam-rs/config.toml
+
+# Window settings
+always_on_top = false
+start_minimized = false
+window_width = 640
+window_height = 480
+
+# Camera settings
+current_camera_index = 0
+is_streaming = true
+
+# Hotkey bindings
+# Format: "key" or "modifier+key" (e.g., "F9", "Super+Up", "Ctrl+Shift+F1")
+[hotkeys]
+toggle_camera = "F9"
+move_top = "Super+Up"
+move_bottom = "Super+Down"
+move_left = "Super+Left"
+move_right = "Super+Right"

@@ -58,9 +58,13 @@ impl TrayManager {
             always_on_top,
         )?;
 
+        // Create a simple icon (16x16 RGBA)
+        let icon = Self::create_default_icon()?;
+
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip("Webcam Viewer")
+            .with_icon(icon)
             .build()?;
 
         Ok(Self {
@@ -71,6 +75,53 @@ impl TrayManager {
             is_streaming,
             always_on_top,
         })
+    }
+
+    fn create_default_icon() -> Result<tray_icon::Icon> {
+        // Create a simple 16x16 camera icon
+        let width = 16u32;
+        let height = 16u32;
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+
+        // Simple camera icon pattern (white camera shape on transparent background)
+        for y in 0..height {
+            for x in 0..width {
+                // Create a simple camera shape
+                let is_camera = Self::is_camera_pixel(x, y);
+                
+                if is_camera {
+                    // White color with full opacity
+                    rgba.push(255); // R
+                    rgba.push(255); // G
+                    rgba.push(255); // B
+                    rgba.push(255); // A
+                } else {
+                    // Transparent
+                    rgba.push(0);
+                    rgba.push(0);
+                    rgba.push(0);
+                    rgba.push(0);
+                }
+            }
+        }
+
+        tray_icon::Icon::from_rgba(rgba, width, height)
+            .map_err(|e| anyhow::anyhow!("Failed to create icon: {}", e))
+    }
+
+    fn is_camera_pixel(x: u32, y: u32) -> bool {
+        // Camera body (rectangle in the middle)
+        let in_body = x >= 2 && x < 14 && y >= 5 && y < 12;
+        
+        // Camera lens (circle in the center)
+        let dx = (x as i32 - 8).abs();
+        let dy = (y as i32 - 8).abs();
+        let in_lens = dx <= 2 && dy <= 2 && (dx + dy) <= 3;
+        
+        // Flash (small rectangle on top)
+        let in_flash = x >= 5 && x < 8 && y >= 3 && y < 5;
+        
+        in_body || in_lens || in_flash
     }
 
     fn build_menu(
