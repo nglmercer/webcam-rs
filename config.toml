@@ -4,8 +4,13 @@
 # Window settings
 always_on_top = false
 start_minimized = false
-window_width = 640
-window_height = 480
+
+# Window size: "Small", "Medium", "Large", or "Fullscreen"
+# Small: 320x240
+# Medium: 640x480
+# Large: 1280x720
+# Fullscreen: Uses the entire monitor
+window_size = "Medium"
 
 # Camera settings
 current_camera_index = 0

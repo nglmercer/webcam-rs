@@ -12,7 +12,7 @@ use winit::{
 };
 
 use crate::camera::CameraManager;
-use crate::config::ConfigManager;
+use crate::config::{ConfigManager, WindowSize};
 use crate::hotkeys::{HotkeyAction, HotkeyManager};
 use crate::platform::set_always_on_top;
 use crate::tray::{TrayManager, TrayEvent};
@@ -28,6 +28,11 @@ pub enum AppEvent {
     MoveWindowBottom,
     MoveWindowLeft,
     MoveWindowRight,
+    MoveWindowTopLeft,
+    MoveWindowTopRight,
+    MoveWindowBottomLeft,
+    MoveWindowBottomRight,
+    SetWindowSize(WindowSize),
     Quit,
 }
 
@@ -36,6 +41,10 @@ enum WindowPosition {
     Bottom,
     Left,
     Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 pub struct Application {
@@ -61,14 +70,16 @@ impl Application {
 
 struct State {
     camera: CameraManager,
-    _config: ConfigManager,
-    _tray: Option<TrayManager>,
+    config: ConfigManager,
+    tray: Option<TrayManager>,
     _hotkeys: Option<HotkeyManager>,
     window: Option<Arc<Window>>,
     pixels: Option<Pixels>,
     always_on_top: Arc<AtomicBool>,
     quit_requested: Arc<AtomicBool>,
     available_cameras: Vec<String>,
+    current_window_size: WindowSize,
+    actual_window_size: (u32, u32),
 }
 
 impl State {
@@ -80,8 +91,23 @@ impl State {
             .map(|c| c.name.clone())
             .collect::<Vec<_>>();
         
-        let always_on_top = Arc::new(AtomicBool::new(false));
+        // Load config
+        let config_manager = ConfigManager::new();
+        let config = config_manager.config();
+        
+        let always_on_top = Arc::new(AtomicBool::new(config.always_on_top));
         let quit_requested = Arc::new(AtomicBool::new(false));
+        
+        let current_window_size = config.window_size;
+        let (window_width, window_height) = current_window_size.dimensions();
+        
+        // If fullscreen, get the primary monitor size
+        let (final_width, final_height) = if current_window_size == WindowSize::Fullscreen {
+            // We'll set fullscreen after window creation
+            (640, 480) // Default size, will be overridden
+        } else {
+            (window_width, window_height)
+        };
         
         let proxy = event_loop.create_proxy();
         let current_index = camera.current_camera_index();
@@ -95,6 +121,7 @@ impl State {
                 TrayEvent::ToggleCamera => AppEvent::ToggleCamera,
                 TrayEvent::ToggleAlwaysOnTop => AppEvent::SetAlwaysOnTop(!always_on_top_value),
                 TrayEvent::SelectCamera(index) => AppEvent::SelectCamera(index),
+                TrayEvent::SetWindowSize(size) => AppEvent::SetWindowSize(size),
                 TrayEvent::Quit => AppEvent::Quit,
             });
         });
@@ -115,6 +142,10 @@ impl State {
                 HotkeyAction::MoveBottom => AppEvent::MoveWindowBottom,
                 HotkeyAction::MoveLeft => AppEvent::MoveWindowLeft,
                 HotkeyAction::MoveRight => AppEvent::MoveWindowRight,
+                HotkeyAction::MoveTopLeft => AppEvent::MoveWindowTopLeft,
+                HotkeyAction::MoveTopRight => AppEvent::MoveWindowTopRight,
+                HotkeyAction::MoveBottomLeft => AppEvent::MoveWindowBottomLeft,
+                HotkeyAction::MoveBottomRight => AppEvent::MoveWindowBottomRight,
             };
             let _ = hotkey_proxy.send_event(event);
         })?;
@@ -123,28 +154,81 @@ impl State {
         let window = Arc::new(
             WindowBuilder::new()
                 .with_title("Webcam Viewer")
-                .with_inner_size(LogicalSize::new(640, 480))
+                .with_inner_size(LogicalSize::new(final_width, final_height))
                 .build(event_loop)?,
         );
         
+        // Set fullscreen if needed
+        if current_window_size == WindowSize::Fullscreen {
+            window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        }
+        
+        // Set always on top from config
+        if config.always_on_top {
+            set_always_on_top(&window, true);
+        }
+        
         // Create the pixels buffer
-        let surface_texture = SurfaceTexture::new(640, 480, &*window);
-        let pixels = Pixels::new(640, 480, surface_texture)?;
+        let surface_texture = SurfaceTexture::new(final_width, final_height, &*window);
+        let pixels = Pixels::new(final_width, final_height, surface_texture)?;
         
         // Start the camera
         camera.start(0).ok();
         
+        // Set initial visibility based on config
+        if config.start_minimized {
+            window.set_visible(false);
+        }
+        
         Ok(Self {
             camera,
-            _config: ConfigManager::new(),
-            _tray: Some(tray),
+            config: config_manager,
+            tray: Some(tray),
             _hotkeys: Some(hotkeys),
             window: Some(window),
             pixels: Some(pixels),
             always_on_top,
             quit_requested,
             available_cameras,
+            current_window_size,
+            actual_window_size: (final_width, final_height),
         })
+    }
+
+    fn resize_window(&mut self, size: WindowSize) {
+        if let Some(window) = &self.window {
+            if size == WindowSize::Fullscreen {
+                window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                self.current_window_size = size;
+                return;
+            }
+            
+            // Exit fullscreen if currently in it
+            window.set_fullscreen(None);
+            
+            let (width, height) = size.dimensions();
+            
+            window.set_inner_size(LogicalSize::new(width, height));
+            
+            // Recreate pixels buffer with new size
+            if let Some(old_pixels) = self.pixels.take() {
+                drop(old_pixels);
+            }
+            
+            let surface_texture = SurfaceTexture::new(width, height, &**window);
+            if let Ok(new_pixels) = Pixels::new(width, height, surface_texture) {
+                self.pixels = Some(new_pixels);
+                self.actual_window_size = (width, height);
+            }
+            
+            self.current_window_size = size;
+            
+            // Update config
+            self.config.config_mut().window_size = size;
+            if let Err(e) = self.config.save() {
+                eprintln!("Failed to save config: {}", e);
+            }
+        }
     }
 
     fn move_window_to_position(&self, position: WindowPosition) {
@@ -188,6 +272,30 @@ impl State {
                         monitor_pos.y + (monitor_height - window_height) / 2,
                     )
                 }
+                WindowPosition::TopLeft => {
+                    PhysicalPosition::new(
+                        monitor_pos.x,
+                        monitor_pos.y,
+                    )
+                }
+                WindowPosition::TopRight => {
+                    PhysicalPosition::new(
+                        monitor_pos.x + monitor_width - window_width,
+                        monitor_pos.y,
+                    )
+                }
+                WindowPosition::BottomLeft => {
+                    PhysicalPosition::new(
+                        monitor_pos.x,
+                        monitor_pos.y + monitor_height - window_height,
+                    )
+                }
+                WindowPosition::BottomRight => {
+                    PhysicalPosition::new(
+                        monitor_pos.x + monitor_width - window_width,
+                        monitor_pos.y + monitor_height - window_height,
+                    )
+                }
             };
             
             window.set_outer_position(new_pos);
@@ -204,8 +312,9 @@ impl State {
                         let frame_height = frame.height() as usize;
                         let raw = frame.as_raw();
                         
-                        let pixel_width = 640usize;
-                        let pixel_height = 480usize;
+                        let (pixel_width, pixel_height) = self.actual_window_size;
+                        let pixel_width = pixel_width as usize;
+                        let pixel_height = pixel_height as usize;
                         
                         // Clear the buffer first
                         for chunk in frame_buffer.chunks_exact_mut(4) {
@@ -264,6 +373,15 @@ impl State {
     }
 
     fn handle_event(&mut self, event: Event<AppEvent>, control_flow: &mut ControlFlow) {
+        // Poll for tray menu events
+        if let Some(tray) = &self.tray {
+            if let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
+                if let Some(tray_event) = tray.handle_menu_event(event.id.0.as_str()) {
+                    tray.trigger_callback(tray_event);
+                }
+            }
+        }
+        
         match event {
             Event::WindowEvent { event, window_id } => {
                 if let Some(window) = &self.window {
@@ -283,7 +401,23 @@ impl State {
                                     let _ = self.camera.toggle();
                                 }
                             }
-                            WindowEvent::Resized(_) => {}
+                            WindowEvent::Resized(size) => {
+                                // Handle window resize - update pixels buffer
+                                let width = size.width;
+                                let height = size.height;
+                                if width > 0 && height > 0 {
+                                    // Recreate pixels buffer with new size
+                                    if let Some(old_pixels) = self.pixels.take() {
+                                        drop(old_pixels);
+                                    }
+                                    
+                                    let surface_texture = SurfaceTexture::new(width, height, &**window);
+                                    if let Ok(new_pixels) = Pixels::new(width, height, surface_texture) {
+                                        self.pixels = Some(new_pixels);
+                                        self.actual_window_size = (width, height);
+                                    }
+                                }
+                            }
                             WindowEvent::Destroyed => {}
                             _ => {}
                         }
@@ -331,6 +465,11 @@ impl State {
                 if let Some(window) = &self.window {
                     set_always_on_top(window, enabled);
                 }
+                // Update config
+                self.config.config_mut().always_on_top = enabled;
+                if let Err(e) = self.config.save() {
+                    eprintln!("Failed to save config: {}", e);
+                }
             }
             AppEvent::SelectCamera(index) => {
                 if index < self.available_cameras.len() {
@@ -351,6 +490,21 @@ impl State {
             }
             AppEvent::MoveWindowRight => {
                 self.move_window_to_position(WindowPosition::Right);
+            }
+            AppEvent::MoveWindowTopLeft => {
+                self.move_window_to_position(WindowPosition::TopLeft);
+            }
+            AppEvent::MoveWindowTopRight => {
+                self.move_window_to_position(WindowPosition::TopRight);
+            }
+            AppEvent::MoveWindowBottomLeft => {
+                self.move_window_to_position(WindowPosition::BottomLeft);
+            }
+            AppEvent::MoveWindowBottomRight => {
+                self.move_window_to_position(WindowPosition::BottomRight);
+            }
+            AppEvent::SetWindowSize(size) => {
+                self.resize_window(size);
             }
             AppEvent::Quit => {
                 self.quit_requested.store(true, Ordering::SeqCst);

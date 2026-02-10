@@ -4,6 +4,31 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum WindowSize {
+    Small,
+    Medium,
+    Large,
+    Fullscreen,
+}
+
+impl Default for WindowSize {
+    fn default() -> Self {
+        Self::Medium
+    }
+}
+
+impl WindowSize {
+    pub fn dimensions(&self) -> (u32, u32) {
+        match self {
+            WindowSize::Small => (320, 240),
+            WindowSize::Medium => (640, 480),
+            WindowSize::Large => (1280, 720),
+            WindowSize::Fullscreen => (0, 0), // Special case - use monitor size
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -15,9 +40,7 @@ pub struct Config {
     #[serde(default = "default_hotkeys")]
     pub hotkeys: HashMap<String, String>,
     #[serde(default)]
-    pub window_width: u32,
-    #[serde(default = "default_window_width")]
-    pub window_height: u32,
+    pub window_size: WindowSize,
     #[serde(default)]
     pub start_minimized: bool,
 }
@@ -32,14 +55,6 @@ fn default_hotkeys() -> HashMap<String, String> {
     hotkeys
 }
 
-fn default_window_width() -> u32 {
-    640
-}
-
-fn default_window_height() -> u32 {
-    480
-}
-
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -47,8 +62,7 @@ impl Default for Config {
             current_camera_index: 0,
             is_streaming: false,
             hotkeys: default_hotkeys(),
-            window_width: 640,
-            window_height: 480,
+            window_size: WindowSize::Medium,
             start_minimized: false,
         }
     }

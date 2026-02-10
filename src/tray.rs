@@ -4,6 +4,8 @@ use tray_icon::{
     TrayIconBuilder,
 };
 
+use crate::config::WindowSize;
+
 #[allow(dead_code)]
 const ID_SHOW: &str = "show";
 #[allow(dead_code)]
@@ -14,6 +16,10 @@ const ID_TOGGLE_CAMERA: &str = "toggle_camera";
 const ID_ALWAYS_ON_TOP: &str = "always_on_top";
 #[allow(dead_code)]
 const ID_QUIT: &str = "quit";
+const ID_SIZE_SMALL: &str = "size_small";
+const ID_SIZE_MEDIUM: &str = "size_medium";
+const ID_SIZE_LARGE: &str = "size_large";
+const ID_SIZE_FULLSCREEN: &str = "size_fullscreen";
 
 pub type TrayEventCallback = Box<dyn Fn(TrayEvent) + Send>;
 
@@ -25,6 +31,7 @@ pub enum TrayEvent {
     ToggleCamera,
     ToggleAlwaysOnTop,
     SelectCamera(usize),
+    SetWindowSize(WindowSize),
     Quit,
 }
 
@@ -56,6 +63,7 @@ impl TrayManager {
             current_camera_index,
             is_streaming,
             always_on_top,
+            WindowSize::Medium,
         )?;
 
         // Create a simple icon (16x16 RGBA)
@@ -129,6 +137,7 @@ impl TrayManager {
         current_camera_index: usize,
         is_streaming: bool,
         always_on_top: bool,
+        current_size: WindowSize,
     ) -> Result<Menu> {
         let quit_item = MenuItem::with_id(ID_QUIT, "Quit", true, None);
         let show_item = MenuItem::with_id(ID_SHOW, "Show", true, None);
@@ -146,6 +155,7 @@ impl TrayManager {
             None,
         );
 
+        // Camera selection submenu
         let camera_menu = Submenu::new("Select Camera", true);
         for (idx, name) in camera_names.iter().enumerate() {
             let item_id = format!("camera_{}", idx);
@@ -158,12 +168,44 @@ impl TrayManager {
             camera_menu.append(&item)?;
         }
 
+        // Window size submenu
+        let size_menu = Submenu::new("Window Size", true);
+        let small_item = MenuItem::with_id(
+            ID_SIZE_SMALL,
+            &format!("{} Small (320x240)", if current_size == WindowSize::Small { "✓" } else { "" }),
+            true,
+            None,
+        );
+        let medium_item = MenuItem::with_id(
+            ID_SIZE_MEDIUM,
+            &format!("{} Medium (640x480)", if current_size == WindowSize::Medium { "✓" } else { "" }),
+            true,
+            None,
+        );
+        let large_item = MenuItem::with_id(
+            ID_SIZE_LARGE,
+            &format!("{} Large (1280x720)", if current_size == WindowSize::Large { "✓" } else { "" }),
+            true,
+            None,
+        );
+        let fullscreen_item = MenuItem::with_id(
+            ID_SIZE_FULLSCREEN,
+            &format!("{} Fullscreen", if current_size == WindowSize::Fullscreen { "✓" } else { "" }),
+            true,
+            None,
+        );
+        size_menu.append(&small_item)?;
+        size_menu.append(&medium_item)?;
+        size_menu.append(&large_item)?;
+        size_menu.append(&fullscreen_item)?;
+
         let tray_menu = Menu::new();
         tray_menu.append(&show_item)?;
         tray_menu.append(&hide_item)?;
         tray_menu.append(&toggle_camera_item)?;
         tray_menu.append(&PredefinedMenuItem::separator())?;
         tray_menu.append(&always_on_top_item)?;
+        tray_menu.append(&size_menu)?;
         tray_menu.append(&camera_menu)?;
         tray_menu.append(&PredefinedMenuItem::separator())?;
         tray_menu.append(&quit_item)?;
@@ -178,6 +220,10 @@ impl TrayManager {
             ID_HIDE => Some(TrayEvent::Hide),
             ID_TOGGLE_CAMERA => Some(TrayEvent::ToggleCamera),
             ID_ALWAYS_ON_TOP => Some(TrayEvent::ToggleAlwaysOnTop),
+            ID_SIZE_SMALL => Some(TrayEvent::SetWindowSize(WindowSize::Small)),
+            ID_SIZE_MEDIUM => Some(TrayEvent::SetWindowSize(WindowSize::Medium)),
+            ID_SIZE_LARGE => Some(TrayEvent::SetWindowSize(WindowSize::Large)),
+            ID_SIZE_FULLSCREEN => Some(TrayEvent::SetWindowSize(WindowSize::Fullscreen)),
             ID_QUIT => Some(TrayEvent::Quit),
             _ => {
                 if id.starts_with("camera_") {

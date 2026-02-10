@@ -13,6 +13,10 @@ pub enum HotkeyAction {
     MoveBottom,
     MoveLeft,
     MoveRight,
+    MoveTopLeft,
+    MoveTopRight,
+    MoveBottomLeft,
+    MoveBottomRight,
 }
 
 pub struct HotkeyManager {
@@ -68,25 +72,53 @@ impl HotkeyManager {
                             Key::UpArrow => {
                                 if up_pressed && ctrl_pressed && alt_pressed {
                                     up_pressed = false;
-                                    callback(HotkeyAction::MoveTop);
+                                    // Check for diagonal movement
+                                    if left_pressed {
+                                        callback(HotkeyAction::MoveTopLeft);
+                                    } else if right_pressed {
+                                        callback(HotkeyAction::MoveTopRight);
+                                    } else {
+                                        callback(HotkeyAction::MoveTop);
+                                    }
                                 }
                             }
                             Key::DownArrow => {
                                 if down_pressed && ctrl_pressed && alt_pressed {
                                     down_pressed = false;
-                                    callback(HotkeyAction::MoveBottom);
+                                    // Check for diagonal movement
+                                    if left_pressed {
+                                        callback(HotkeyAction::MoveBottomLeft);
+                                    } else if right_pressed {
+                                        callback(HotkeyAction::MoveBottomRight);
+                                    } else {
+                                        callback(HotkeyAction::MoveBottom);
+                                    }
                                 }
                             }
                             Key::LeftArrow => {
                                 if left_pressed && ctrl_pressed && alt_pressed {
                                     left_pressed = false;
-                                    callback(HotkeyAction::MoveLeft);
+                                    // Check for diagonal movement
+                                    if up_pressed {
+                                        callback(HotkeyAction::MoveTopLeft);
+                                    } else if down_pressed {
+                                        callback(HotkeyAction::MoveBottomLeft);
+                                    } else {
+                                        callback(HotkeyAction::MoveLeft);
+                                    }
                                 }
                             }
                             Key::RightArrow => {
                                 if right_pressed && ctrl_pressed && alt_pressed {
                                     right_pressed = false;
-                                    callback(HotkeyAction::MoveRight);
+                                    // Check for diagonal movement
+                                    if up_pressed {
+                                        callback(HotkeyAction::MoveTopRight);
+                                    } else if down_pressed {
+                                        callback(HotkeyAction::MoveBottomRight);
+                                    } else {
+                                        callback(HotkeyAction::MoveRight);
+                                    }
                                 }
                             }
                             Key::ControlLeft | Key::ControlRight => ctrl_pressed = false,
