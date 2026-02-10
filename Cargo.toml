@@ -1,0 +1,17 @@
+[package]
+name = "webcam-rs"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+winit = "0.30"
+nokhwa = "0.11"
+rdev = "0.5"
+tray-icon = "0.21"
+anyhow = "1.0"
+pixels = "0.14"
+bytemuck = "1.14"
+image = "0.25"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", features = ["v3_24"] }
