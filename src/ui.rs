@@ -1,18 +1,19 @@
 use anyhow::Result;
-use pixels::Pixels;
+use pixels::{Pixels, SurfaceTexture};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use winit::{
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
-    window::Window,
+    window::{Window, WindowBuilder},
 };
 
 use crate::camera::CameraManager;
 use crate::config::ConfigManager;
-use crate::hotkeys::HotkeyManager;
+use crate::hotkeys::{HotkeyAction, HotkeyManager};
 use crate::platform::set_always_on_top;
 use crate::tray::{TrayManager, TrayEvent};
 
@@ -23,6 +24,10 @@ pub enum AppEvent {
     ToggleCamera,
     SetAlwaysOnTop(bool),
     SelectCamera(usize),
+    MoveWindowTop,
+    MoveWindowBottom,
+    MoveWindowLeft,
+    MoveWindowRight,
     Quit,
 }
 
@@ -61,7 +66,7 @@ struct State {
 
 impl State {
     fn new(event_loop: &EventLoop<AppEvent>) -> Result<Self> {
-        let camera = CameraManager::new()?;
+        let mut camera = CameraManager::new()?;
         let available_cameras = camera
             .available_cameras()
             .iter()
@@ -96,17 +101,39 @@ impl State {
         )?;
         
         let hotkey_proxy = event_loop.create_proxy();
-        let hotkeys = HotkeyManager::new(move || {
-            let _ = hotkey_proxy.send_event(AppEvent::ToggleCamera);
+        let hotkeys = HotkeyManager::new(move |action| {
+            let event = match action {
+                HotkeyAction::ToggleCamera => AppEvent::ToggleCamera,
+                HotkeyAction::MoveTop => AppEvent::MoveWindowTop,
+                HotkeyAction::MoveBottom => AppEvent::MoveWindowBottom,
+                HotkeyAction::MoveLeft => AppEvent::MoveWindowLeft,
+                HotkeyAction::MoveRight => AppEvent::MoveWindowRight,
+            };
+            let _ = hotkey_proxy.send_event(event);
         })?;
+        
+        // Create the window
+        let window = Arc::new(
+            WindowBuilder::new()
+                .with_title("Webcam Viewer")
+                .with_inner_size(LogicalSize::new(640, 480))
+                .build(event_loop)?,
+        );
+        
+        // Create the pixels buffer
+        let surface_texture = SurfaceTexture::new(640, 480, &*window);
+        let pixels = Pixels::new(640, 480, surface_texture)?;
+        
+        // Start the camera
+        camera.start(0).ok();
         
         Ok(Self {
             camera,
             _config: ConfigManager::new(),
             _tray: Some(tray),
             _hotkeys: Some(hotkeys),
-            window: None,
-            pixels: None,
+            window: Some(window),
+            pixels: Some(pixels),
             always_on_top,
             quit_requested,
             available_cameras,
@@ -119,15 +146,46 @@ impl State {
                 match self.camera.try_get_frame(std::time::Duration::from_millis(100)) {
                     Ok(Some(frame)) => {
                         let frame_buffer = pixels.frame_mut();
+                        let frame_width = frame.width() as usize;
+                        let frame_height = frame.height() as usize;
                         let raw = frame.as_raw();
                         
-                        for (i, chunk) in frame_buffer.chunks_exact_mut(4).enumerate() {
-                            let idx = i * 3;
-                            if idx + 2 < raw.len() {
-                                chunk[0] = raw[idx];
-                                chunk[1] = raw[idx + 1];
-                                chunk[2] = raw[idx + 2];
-                                chunk[3] = 255;
+                        let pixel_width = 640usize;
+                        let pixel_height = 480usize;
+                        
+                        // Clear the buffer first
+                        for chunk in frame_buffer.chunks_exact_mut(4) {
+                            chunk[0] = 0;
+                            chunk[1] = 0;
+                            chunk[2] = 0;
+                            chunk[3] = 255;
+                        }
+                        
+                        // Calculate scaling ratios
+                        let x_ratio = frame_width as f64 / pixel_width as f64;
+                        let y_ratio = frame_height as f64 / pixel_height as f64;
+                        
+                        // Copy frame data with proper nearest-neighbor scaling
+                        for dst_y in 0..pixel_height {
+                            for dst_x in 0..pixel_width {
+                                // Calculate source coordinates using nearest-neighbor
+                                let src_x = (dst_x as f64 * x_ratio) as usize;
+                                let src_y = (dst_y as f64 * y_ratio) as usize;
+                                
+                                // Clamp to source bounds
+                                let src_x = src_x.min(frame_width - 1);
+                                let src_y = src_y.min(frame_height - 1);
+                                
+                                let src_idx = (src_y * frame_width + src_x) * 3;
+                                let dst_idx = dst_y * pixel_width + dst_x;
+                                let dst_byte = dst_idx * 4;
+                                
+                                if dst_byte + 3 < frame_buffer.len() && src_idx + 2 < raw.len() {
+                                    frame_buffer[dst_byte] = raw[src_idx];
+                                    frame_buffer[dst_byte + 1] = raw[src_idx + 1];
+                                    frame_buffer[dst_byte + 2] = raw[src_idx + 2];
+                                    frame_buffer[dst_byte + 3] = 255;
+                                }
                             }
                         }
                         
@@ -226,6 +284,26 @@ impl State {
                     if let Some(window) = &self.window {
                         window.request_redraw();
                     }
+                }
+            }
+            AppEvent::MoveWindowTop => {
+                if let Some(window) = &self.window {
+                    self.move_window_to_position(WindowPosition::Top);
+                }
+            }
+            AppEvent::MoveWindowBottom => {
+                if let Some(window) = &self.window {
+                    self.move_window_to_position(WindowPosition::Bottom);
+                }
+            }
+            AppEvent::MoveWindowLeft => {
+                if let Some(window) = &self.window {
+                    self.move_window_to_position(WindowPosition::Left);
+                }
+            }
+            AppEvent::MoveWindowRight => {
+                if let Some(window) = &self.window {
+                    self.move_window_to_position(WindowPosition::Right);
                 }
             }
             AppEvent::Quit => {

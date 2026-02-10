@@ -5,7 +5,7 @@ use nokhwa::pixel_format::RgbFormat;
 use nokhwa::buffer::Buffer;
 use std::sync::mpsc::{RecvTimeoutError};
 use std::time::Duration;
-use image::RgbImage;
+use image::{RgbImage, ImageBuffer};
 
 #[derive(Debug, Clone)]
 pub struct CameraInfo {
@@ -97,20 +97,29 @@ impl CameraManager {
             camera_index,
             requested,
             move |frame: Buffer| {
-                let buffer = frame.buffer();
-                let res = frame.resolution();
-                let width = res.width_x as usize;
-                let height = res.height_y as usize;
-                
-                let mut img_buf = RgbImage::new(width as u32, height as u32);
-                for (i, pixel) in img_buf.pixels_mut().enumerate() {
-                    let idx = i * 3;
-                    if idx + 2 < buffer.len() {
-                        *pixel = image::Rgb([buffer[idx], buffer[idx + 1], buffer[idx + 2]]);
+                // Use decode_image to properly convert the frame to RGB format
+                match frame.decode_image::<RgbFormat>() {
+                    Ok(decoded) => {
+                        let res = frame.resolution();
+                        let width = res.width_x as u32;
+                        let height = res.height_y as u32;
+                        
+                        // Convert the decoded buffer to RgbImage
+                        let buffer = decoded.as_ref();
+                        let img_buf: RgbImage = ImageBuffer::from_raw(
+                            width,
+                            height,
+                            buffer.to_vec(),
+                        ).unwrap_or_else(|| {
+                            RgbImage::new(width, height)
+                        });
+                        
+                        let _ = tx.send(img_buf);
+                    }
+                    Err(e) => {
+                        eprintln!("Error decoding frame: {:?}", e);
                     }
                 }
-                
-                let _ = tx.send(img_buf);
             },
         )?;
         
