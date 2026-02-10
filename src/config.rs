@@ -10,6 +10,7 @@ pub enum WindowSize {
     Medium,
     Large,
     Fullscreen,
+    Custom,
 }
 
 impl Default for WindowSize {
@@ -25,6 +26,34 @@ impl WindowSize {
             WindowSize::Medium => (640, 480),
             WindowSize::Large => (1280, 720),
             WindowSize::Fullscreen => (0, 0), // Special case - use monitor size
+            WindowSize::Custom => (640, 480), // Default custom size
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CameraSettings {
+    #[serde(default = "default_frame_rate")]
+    pub frame_rate: u32,
+    #[serde(default = "default_resolution_width")]
+    pub resolution_width: u32,
+    #[serde(default = "default_resolution_height")]
+    pub resolution_height: u32,
+    #[serde(default)]
+    pub buffer_size: usize,
+}
+
+fn default_frame_rate() -> u32 { 30 }
+fn default_resolution_width() -> u32 { 640 }
+fn default_resolution_height() -> u32 { 480 }
+
+impl Default for CameraSettings {
+    fn default() -> Self {
+        Self {
+            frame_rate: 30,
+            resolution_width: 640,
+            resolution_height: 480,
+            buffer_size: 2,
         }
     }
 }
@@ -35,15 +64,26 @@ pub struct Config {
     pub always_on_top: bool,
     #[serde(default)]
     pub current_camera_index: usize,
-    #[serde(default)]
+    #[serde(default = "default_is_streaming")]
     pub is_streaming: bool,
     #[serde(default = "default_hotkeys")]
     pub hotkeys: HashMap<String, String>,
-    #[serde(default)]
+    #[serde(default = "default_window_size")]
     pub window_size: WindowSize,
     #[serde(default)]
     pub start_minimized: bool,
+    #[serde(default)]
+    pub camera: CameraSettings,
+    #[serde(default = "default_custom_width")]
+    pub custom_window_width: u32,
+    #[serde(default = "default_custom_height")]
+    pub custom_window_height: u32,
 }
+
+fn default_is_streaming() -> bool { true }
+fn default_custom_width() -> u32 { 800 }
+fn default_custom_height() -> u32 { 600 }
+fn default_window_size() -> WindowSize { WindowSize::Medium }
 
 fn default_hotkeys() -> HashMap<String, String> {
     let mut hotkeys = HashMap::new();
@@ -52,6 +92,10 @@ fn default_hotkeys() -> HashMap<String, String> {
     hotkeys.insert("move_bottom".to_string(), "Super+Down".to_string());
     hotkeys.insert("move_left".to_string(), "Super+Left".to_string());
     hotkeys.insert("move_right".to_string(), "Super+Right".to_string());
+    hotkeys.insert("move_top_left".to_string(), "Super+Home".to_string());
+    hotkeys.insert("move_top_right".to_string(), "Super+End".to_string());
+    hotkeys.insert("move_bottom_left".to_string(), "Super+PageUp".to_string());
+    hotkeys.insert("move_bottom_right".to_string(), "Super+PageDown".to_string());
     hotkeys
 }
 
@@ -60,10 +104,13 @@ impl Default for Config {
         Self {
             always_on_top: false,
             current_camera_index: 0,
-            is_streaming: false,
+            is_streaming: true,
             hotkeys: default_hotkeys(),
             window_size: WindowSize::Medium,
             start_minimized: false,
+            camera: CameraSettings::default(),
+            custom_window_width: 800,
+            custom_window_height: 600,
         }
     }
 }
@@ -75,11 +122,27 @@ pub struct ConfigManager {
 
 impl ConfigManager {
     pub fn new() -> Self {
-        let config_path = Self::get_config_path();
-        let config = Self::load_config(&config_path).unwrap_or_else(|e| {
-            eprintln!("Warning: Failed to load config: {}, using defaults", e);
-            Config::default()
-        });
+        // Try loading from current directory first (for development)
+        let local_config_path = PathBuf::from("config.toml");
+        let (config_path, config) = if local_config_path.exists() {
+            println!("Loading config from: {:?}", local_config_path);
+            match Self::load_config(&local_config_path) {
+                Ok(cfg) => (local_config_path, cfg),
+                Err(e) => {
+                    eprintln!("Warning: Failed to load local config: {}, using defaults", e);
+                    (local_config_path, Config::default())
+                }
+            }
+        } else {
+            // Fall back to user config directory
+            let config_path = Self::get_config_path();
+            println!("Loading config from: {:?}", config_path);
+            let config = Self::load_config(&config_path).unwrap_or_else(|e| {
+                eprintln!("Warning: Failed to load config: {}, using defaults", e);
+                Config::default()
+            });
+            (config_path, config)
+        };
         
         Self { config, config_path }
     }

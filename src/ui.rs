@@ -84,22 +84,35 @@ struct State {
 
 impl State {
     fn new(event_loop: &EventLoop<AppEvent>) -> Result<Self> {
-        let mut camera = CameraManager::new()?;
+        // Load config first to get camera settings
+        let config_manager = ConfigManager::new();
+        let config = config_manager.config();
+        
+        // Create camera with settings from config
+        let mut camera = CameraManager::with_settings(
+            config.camera.frame_rate,
+            (config.camera.resolution_width, config.camera.resolution_height),
+        )?;
+        
         let available_cameras = camera
             .available_cameras()
             .iter()
             .map(|c| c.name.clone())
             .collect::<Vec<_>>();
         
-        // Load config
-        let config_manager = ConfigManager::new();
-        let config = config_manager.config();
-        
         let always_on_top = Arc::new(AtomicBool::new(config.always_on_top));
         let quit_requested = Arc::new(AtomicBool::new(false));
         
         let current_window_size = config.window_size;
-        let (window_width, window_height) = current_window_size.dimensions();
+        let (window_width, window_height) = match current_window_size {
+            WindowSize::Custom => {
+                let w = config.custom_window_width;
+                let h = config.custom_window_height;
+                (w, h)
+            }
+            WindowSize::Fullscreen => (640, 480), // Default, will be overridden
+            _ => current_window_size.dimensions(),
+        };
         
         // If fullscreen, get the primary monitor size
         let (final_width, final_height) = if current_window_size == WindowSize::Fullscreen {
@@ -305,7 +318,8 @@ impl State {
     fn render_frame(&mut self) {
         if let Some(pixels) = &mut self.pixels {
             if self.camera.is_streaming() {
-                match self.camera.try_get_frame(std::time::Duration::from_millis(100)) {
+                // Use a shorter timeout to prevent freezing
+                match self.camera.try_get_frame(std::time::Duration::from_millis(33)) {
                     Ok(Some(frame)) => {
                         let frame_buffer = pixels.frame_mut();
                         let frame_width = frame.width() as usize;
@@ -352,9 +366,13 @@ impl State {
                             }
                         }
                         
-                        pixels.render().ok();
+                        if let Err(e) = pixels.render() {
+                            eprintln!("Error rendering pixels: {:?}", e);
+                        }
                     }
-                    Ok(None) => {}
+                    Ok(None) => {
+                        // No frame available yet, skip rendering
+                    }
                     Err(e) => {
                         eprintln!("Error getting frame: {:?}", e);
                     }
@@ -373,9 +391,12 @@ impl State {
     }
 
     fn handle_event(&mut self, event: Event<AppEvent>, control_flow: &mut ControlFlow) {
-        // Poll for tray menu events
+        // Use Wait to reduce CPU usage - the loop will wake up on events
+        *control_flow = ControlFlow::Wait;
+        
+        // Poll for tray menu events (non-blocking)
         if let Some(tray) = &self.tray {
-            if let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
+            while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
                 if let Some(tray_event) = tray.handle_menu_event(event.id.0.as_str()) {
                     tray.trigger_callback(tray_event);
                 }
@@ -431,9 +452,12 @@ impl State {
                 self.render_frame();
             }
             Event::RedrawEventsCleared => {
+                // Request redraw only if streaming and window is visible
                 if self.camera.is_streaming() {
                     if let Some(window) = &self.window {
-                        window.request_redraw();
+                        if window.is_visible().unwrap_or(false) {
+                            window.request_redraw();
+                        }
                     }
                 }
             }

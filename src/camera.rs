@@ -3,7 +3,7 @@ use nokhwa::CallbackCamera;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::buffer::Buffer;
-use std::sync::mpsc::{RecvTimeoutError};
+use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
 use image::{RgbImage, ImageBuffer};
 
@@ -19,10 +19,15 @@ pub struct CameraManager {
     is_streaming: bool,
     current_index: usize,
     available_cameras: Vec<CameraInfo>,
-    frame_rx: Option<std::sync::mpsc::Receiver<RgbImage>>,
+    frame_rx: Option<mpsc::Receiver<RgbImage>>,
+    #[allow(dead_code)]
+    frame_rate: u32,
+    #[allow(dead_code)]
+    resolution: (u32, u32),
 }
 
 impl CameraManager {
+    #[allow(dead_code)]
     pub fn new() -> Result<Self> {
         let available_cameras = Self::enumerate_cameras()?;
         
@@ -32,6 +37,22 @@ impl CameraManager {
             current_index: 0,
             available_cameras,
             frame_rx: None,
+            frame_rate: 30,
+            resolution: (640, 480),
+        })
+    }
+
+    pub fn with_settings(frame_rate: u32, resolution: (u32, u32)) -> Result<Self> {
+        let available_cameras = Self::enumerate_cameras()?;
+        
+        Ok(Self {
+            camera: None,
+            is_streaming: false,
+            current_index: 0,
+            available_cameras,
+            frame_rx: None,
+            frame_rate,
+            resolution,
         })
     }
 
@@ -66,18 +87,46 @@ impl CameraManager {
         self.is_streaming
     }
 
+    #[allow(dead_code)]
+    pub fn set_frame_rate(&mut self, fps: u32) {
+        self.frame_rate = fps;
+    }
+
+    #[allow(dead_code)]
+    pub fn set_resolution(&mut self, width: u32, height: u32) {
+        self.resolution = (width, height);
+    }
+
+    /// Get the latest frame, discarding any buffered frames to avoid desynchronization
     pub fn try_get_frame(&mut self, timeout: Duration) -> Result<Option<RgbImage>> {
         if let Some(rx) = &self.frame_rx {
-            match rx.recv_timeout(timeout) {
-                Ok(frame) => return Ok(Some(frame)),
+            // First, try to get the initial frame with timeout
+            let initial_frame = match rx.recv_timeout(timeout) {
+                Ok(frame) => Some(frame),
                 Err(RecvTimeoutError::Timeout) => return Ok(None),
                 Err(RecvTimeoutError::Disconnected) => {
                     self.frame_rx = None;
                     return Ok(None);
                 }
+            };
+            
+            // Now drain any additional frames that have accumulated, keeping only the latest
+            let mut latest_frame = initial_frame;
+            loop {
+                match rx.try_recv() {
+                    Ok(frame) => latest_frame = Some(frame),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.frame_rx = None;
+                        break;
+                    }
+                }
             }
+            
+            Ok(latest_frame)
+        } else {
+            Ok(None)
         }
-        Ok(None)
     }
 
     pub fn start(&mut self, index: usize) -> Result<()> {
@@ -88,9 +137,12 @@ impl CameraManager {
         }
 
         let camera_index = CameraIndex::Index(index as u32);
+        
+        // Use AbsoluteHighestFrameRate for best performance
         let requested = RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
         
-        let (tx, rx) = std::sync::mpsc::channel();
+        // Use bounded channel with small capacity to prevent frame accumulation
+        let (tx, rx) = mpsc::sync_channel(2);
         self.frame_rx = Some(rx);
         
         let mut camera = CallbackCamera::new(
@@ -115,7 +167,9 @@ impl CameraManager {
                             RgbImage::new(width, height)
                         });
                         
-                        let _ = tx.send(img_buf);
+                        // Use try_send to avoid blocking if buffer is full
+                        // This helps drop old frames if consumer is slow
+                        let _ = tx.try_send(img_buf);
                     }
                     Err(e) => {
                         eprintln!("Error decoding frame: {:?}", e);
