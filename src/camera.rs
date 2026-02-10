@@ -1,6 +1,8 @@
 use anyhow::Result;
-use nokhwa::Camera;
-use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType, FrameFormat};
+use nokhwa::CallbackCamera;
+use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
+use nokhwa::pixel_format::RgbFormat;
+use nokhwa::buffer::Buffer;
 use std::sync::mpsc::{RecvTimeoutError};
 use std::time::Duration;
 use image::RgbImage;
@@ -12,7 +14,7 @@ pub struct CameraInfo {
 }
 
 pub struct CameraManager {
-    camera: Option<Camera>,
+    camera: Option<CallbackCamera>,
     is_streaming: bool,
     current_index: usize,
     available_cameras: Vec<CameraInfo>,
@@ -33,12 +35,11 @@ impl CameraManager {
     }
 
     fn enumerate_cameras() -> Result<Vec<CameraInfo>> {
-        // Use nokhwa's query function to get camera list
-        let camera_infos = nokhwa::query(nokhwa::ApiBackend::Auto)?;
+        let camera_infos = nokhwa::query(nokhwa::utils::ApiBackend::Auto)?;
         
         let mut result = Vec::new();
         for (idx, info) in camera_infos.into_iter().enumerate() {
-            let name = info.human_name().unwrap_or_else(|| format!("Camera {}", idx)).to_string();
+            let name = info.human_name();
             result.push(CameraInfo {
                 index: idx,
                 name,
@@ -86,21 +87,20 @@ impl CameraManager {
         }
 
         let camera_index = CameraIndex::Index(index as u32);
-        let requested = RequestedFormat::new(RequestedFormatType::AbsoluteHighestFrameRate);
-        let mut camera = Camera::new(camera_index, requested)?;
+        let requested = RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
         
-        // Setup channel for frames
         let (tx, rx) = std::sync::mpsc::channel();
         self.frame_rx = Some(rx);
         
-        // Set callback to receive frames - frames come as raw bytes
-        camera.set_callback(move |result| {
-            if let Ok(frame) = result {
-                let buffer = frame.get_bytes();
-                let width = frame.width() as usize;
-                let height = frame.height() as usize;
+        let mut camera = CallbackCamera::new(
+            camera_index,
+            requested,
+            move |frame: Buffer| {
+                let buffer = frame.buffer();
+                let res = frame.resolution();
+                let width = res.width_x as usize;
+                let height = res.height_y as usize;
                 
-                // Create RGB image from buffer
                 let mut img_buf = RgbImage::new(width as u32, height as u32);
                 for (i, pixel) in img_buf.pixels_mut().enumerate() {
                     let idx = i * 3;
@@ -110,11 +110,11 @@ impl CameraManager {
                 }
                 
                 let _ = tx.send(img_buf);
-            }
-        });
+            },
+        )?;
         
         camera.open_stream()?;
-
+        
         self.camera = Some(camera);
         self.current_index = index;
         self.is_streaming = true;

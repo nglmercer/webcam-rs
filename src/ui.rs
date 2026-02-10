@@ -6,7 +6,7 @@ use std::sync::{
 };
 use winit::{
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoop},
     window::Window,
 };
 
@@ -16,7 +16,6 @@ use crate::hotkeys::HotkeyManager;
 use crate::platform::set_always_on_top;
 use crate::tray::{TrayManager, TrayEvent};
 
-// Custom event for inter-thread communication
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     ShowWindow,
@@ -33,21 +32,17 @@ pub struct Application {
 
 impl Application {
     pub fn new() -> Result<Self> {
-        let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build()?;
-        Ok(Self {
-            event_loop: Some(event_loop),
-        })
+        let event_loop = Some(EventLoop::with_user_event());
+        Ok(Self { event_loop })
     }
 
-    pub fn run(mut self) {
-        let event_loop = self.event_loop.take().unwrap();
+    pub fn run(self) {
+        let event_loop = self.event_loop.unwrap();
         
-        // Initialize state
         let mut state = State::new().unwrap();
         
-        // Run event loop
-        event_loop.run(move |event, event_loop, control_flow| {
-            state.handle_event(event, event_loop, control_flow);
+        event_loop.run(move |event, _, control_flow| {
+            state.handle_event(event, control_flow);
         });
     }
 }
@@ -61,7 +56,7 @@ struct State {
     pixels: Option<Pixels>,
     always_on_top: Arc<AtomicBool>,
     quit_requested: Arc<AtomicBool>,
-    event_proxy: Option<EventLoop<AppEvent>>,
+    event_proxy: EventLoop<AppEvent>,
     available_cameras: Vec<String>,
 }
 
@@ -86,31 +81,21 @@ impl State {
             pixels: None,
             always_on_top: always_on_top.clone(),
             quit_requested,
-            event_proxy: None,
+            event_proxy: EventLoop::with_user_event(),
             available_cameras,
         })
     }
 
     fn setup(&mut self, event_loop: &EventLoop<AppEvent>) -> Result<()> {
-        // Create window
-        let window = event_loop
-            .create_window(
-                Window::default_attributes()
-                    .with_title("Webcam Viewer")
-                    .with_visible(false)
-                    .with_inner_size(winit::dpi::LogicalSize::new(640.0, 480.0)),
-            )
-            .map(Arc::new)?;
+        let window = Arc::new(Window::new(&event_loop)?);
         
         self.window = Some(window.clone());
         
-        // Initialize pixels
         self.init_pixels(window)?;
         
-        // Store event proxy
-        self.event_proxy = Some(event_loop.clone());
+        let proxy = event_loop.create_proxy();
+        self.event_proxy = EventLoop::with_user_event();
         
-        // Initialize tray
         let current_index = self.camera.current_camera_index();
         let is_streaming = self.camera.is_streaming();
         let always_on_top = self.always_on_top.load(Ordering::SeqCst);
@@ -126,7 +111,6 @@ impl State {
             });
         });
         
-        let proxy = event_loop.create_proxy();
         let tray = TrayManager::new(
             &self.available_cameras,
             current_index,
@@ -136,7 +120,6 @@ impl State {
         )?;
         self.tray = Some(tray);
         
-        // Initialize hotkeys
         let hotkey_proxy = event_loop.create_proxy();
         let hotkeys = HotkeyManager::new(move || {
             let _ = hotkey_proxy.send_event(AppEvent::ToggleCamera);
@@ -150,7 +133,7 @@ impl State {
         let width = 640;
         let height = 480;
         
-        let surface_texture = SurfaceTexture::new(width, height, &window);
+        let surface_texture = SurfaceTexture::new(width, height, &*window);
         let pixels = Pixels::new(width, height, surface_texture)?;
         
         self.pixels = Some(pixels);
@@ -168,24 +151,21 @@ impl State {
                         for (i, chunk) in frame_buffer.chunks_exact_mut(4).enumerate() {
                             let idx = i * 3;
                             if idx + 2 < raw.len() {
-                                chunk[0] = raw[idx];     // R
-                                chunk[1] = raw[idx + 1]; // G
-                                chunk[2] = raw[idx + 2]; // B
-                                chunk[3] = 255;          // A
+                                chunk[0] = raw[idx];
+                                chunk[1] = raw[idx + 1];
+                                chunk[2] = raw[idx + 2];
+                                chunk[3] = 255;
                             }
                         }
                         
                         pixels.render().ok();
                     }
-                    Ok(None) => {
-                        // No frame available
-                    }
+                    Ok(None) => {}
                     Err(e) => {
                         eprintln!("Error getting frame: {:?}", e);
                     }
                 }
             } else {
-                // Camera not streaming, clear to black
                 let frame_buffer = pixels.frame_mut();
                 for chunk in frame_buffer.chunks_exact_mut(4) {
                     chunk[0] = 0;
@@ -198,12 +178,7 @@ impl State {
         }
     }
 
-    fn handle_event(
-        &mut self,
-        event: Event<AppEvent>,
-        _event_loop: &winit::event_loop::EventLoopWindowTarget<AppEvent>,
-        control_flow: &mut ControlFlow,
-    ) {
+    fn handle_event(&mut self, event: Event<AppEvent>, control_flow: &mut ControlFlow) {
         match event {
             Event::WindowEvent { event, window_id } => {
                 if let Some(window) = &self.window {
@@ -217,15 +192,14 @@ impl State {
                                     window.set_visible(false);
                                 }
                             }
-                            WindowEvent::KeyboardInput { event: key_event, .. } => {
-                                use winit::keyboard::Key;
-                                if let Key::F9 = key_event.logical_key {
+                            WindowEvent::KeyboardInput { input, .. } => {
+                                use winit::event::VirtualKeyCode;
+                                if let Some(VirtualKeyCode::F9) = input.virtual_keycode {
                                     let _ = self.camera.toggle();
                                 }
                             }
-                            WindowEvent::RedrawRequested => {
-                                self.render_frame();
-                            }
+                            WindowEvent::Resized(_) => {}
+                            WindowEvent::Destroyed => {}
                             _ => {}
                         }
                     }
@@ -234,17 +208,17 @@ impl State {
             Event::UserEvent(app_event) => {
                 self.handle_app_event(app_event);
             }
-            Event::AboutToWait => {
-                // Request redraw if needed
+            Event::RedrawRequested(_) => {
+                self.render_frame();
+            }
+            Event::RedrawEventsCleared => {
                 if self.camera.is_streaming() {
                     if let Some(window) = &self.window {
                         window.request_redraw();
                     }
                 }
             }
-            Event::LoopExiting => {
-                // Cleanup
-            }
+            Event::LoopDestroyed => {}
             _ => {}
         }
     }

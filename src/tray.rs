@@ -8,10 +8,8 @@ const ID_SHOW: &str = "show";
 const ID_HIDE: &str = "hide";
 const ID_TOGGLE_CAMERA: &str = "toggle_camera";
 const ID_ALWAYS_ON_TOP: &str = "always_on_top";
-const ID_CAMERA_MENU: &str = "camera_menu";
 const ID_QUIT: &str = "quit";
 
-// Callback type for tray events
 pub type TrayEventCallback = Box<dyn Fn(TrayEvent) + Send>;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +47,6 @@ impl TrayManager {
             always_on_top,
         )?;
 
-        // Build the tray icon
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip("Webcam Viewer")
@@ -87,7 +84,6 @@ impl TrayManager {
             None,
         );
 
-        // Build camera submenu - create MenuItem for each camera
         let camera_menu = Submenu::new("Select Camera", true);
         for (idx, name) in camera_names.iter().enumerate() {
             let item_id = format!("camera_{}", idx);
