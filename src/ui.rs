@@ -369,16 +369,20 @@ impl State {
             {
                 // Check if we're actually running on Wayland backend (not just that Wayland is available)
                 // If GDK_BACKEND or WINIT_UNIX_BACKEND is set to x11, we're using X11 even if WAYLAND_DISPLAY is set
-                let forced_x11 = std::env::var("GDK_BACKEND").map(|v| v == "x11").unwrap_or(false)
-                    || std::env::var("WINIT_UNIX_BACKEND").map(|v| v == "x11").unwrap_or(false);
+                let forced_x11 = std::env::var("GDK_BACKEND")
+                    .map(|v| v == "x11")
+                    .unwrap_or(false)
+                    || std::env::var("WINIT_UNIX_BACKEND")
+                        .map(|v| v == "x11")
+                        .unwrap_or(false);
                 let has_wayland = std::env::var("WAYLAND_DISPLAY").is_ok();
-                
+
                 // Only warn about Wayland if we're actually using Wayland (not forced X11)
                 if has_wayland && !forced_x11 {
                     debug!("Note: Window positioning is not supported on Wayland. The compositor controls window positions.");
                 }
             }
-            
+
             let monitor = window
                 .current_monitor()
                 .unwrap_or_else(|| window.available_monitors().next().unwrap());
@@ -438,6 +442,9 @@ impl State {
                     .try_get_frame(std::time::Duration::from_millis(33))
                 {
                     Ok(Some(frame)) => {
+                        // Store the frame for reuse when no new frame is available
+                        self.last_frame = Some(frame.clone());
+
                         let frame_buffer = pixels.frame_mut();
                         let frame_width = frame.width() as usize;
                         let frame_height = frame.height() as usize;
@@ -488,21 +495,65 @@ impl State {
                         }
                     }
                     Ok(None) => {
-                        // No frame available yet, render black screen
-                        let frame_buffer = pixels.frame_mut();
-                        for chunk in frame_buffer.chunks_exact_mut(4) {
-                            chunk[0] = 0;
-                            chunk[1] = 0;
-                            chunk[2] = 0;
-                            chunk[3] = 255;
+                        // No new frame available - reuse the last frame to prevent flickering
+                        if let Some(ref frame) = self.last_frame {
+                            let frame_buffer = pixels.frame_mut();
+                            let frame_width = frame.width() as usize;
+                            let frame_height = frame.height() as usize;
+                            let raw = frame.as_raw();
+
+                            let (pixel_width, pixel_height) = self.actual_window_size;
+                            let pixel_width = pixel_width as usize;
+                            let pixel_height = pixel_height as usize;
+
+                            // Calculate scaling ratios
+                            let x_ratio = frame_width as f64 / pixel_width as f64;
+                            let y_ratio = frame_height as f64 / pixel_height as f64;
+
+                            // Copy last frame data with proper scaling
+                            for dst_y in 0..pixel_height {
+                                for dst_x in 0..pixel_width {
+                                    let src_x =
+                                        ((dst_x as f64 * x_ratio) as usize).min(frame_width - 1);
+                                    let src_y =
+                                        ((dst_y as f64 * y_ratio) as usize).min(frame_height - 1);
+
+                                    let src_idx = (src_y * frame_width + src_x) * 3;
+                                    let dst_idx = dst_y * pixel_width + dst_x;
+                                    let dst_byte = dst_idx * 4;
+
+                                    if dst_byte + 3 < frame_buffer.len() && src_idx + 2 < raw.len()
+                                    {
+                                        frame_buffer[dst_byte] = raw[src_idx];
+                                        frame_buffer[dst_byte + 1] = raw[src_idx + 1];
+                                        frame_buffer[dst_byte + 2] = raw[src_idx + 2];
+                                        frame_buffer[dst_byte + 3] = 255;
+                                    }
+                                }
+                            }
+
+                            if let Err(e) = pixels.render() {
+                                error!("Error rendering last frame: {:?}", e);
+                            }
+                        } else {
+                            // No last frame available yet, render black screen only on first frames
+                            let frame_buffer = pixels.frame_mut();
+                            for chunk in frame_buffer.chunks_exact_mut(4) {
+                                chunk[0] = 0;
+                                chunk[1] = 0;
+                                chunk[2] = 0;
+                                chunk[3] = 255;
+                            }
+                            pixels.render().ok();
                         }
-                        pixels.render().ok();
                     }
                     Err(e) => {
                         error!("Error getting frame: {:?}", e);
                     }
                 }
             } else {
+                // Camera not streaming - clear last frame and render black
+                self.last_frame = None;
                 let frame_buffer = pixels.frame_mut();
                 for chunk in frame_buffer.chunks_exact_mut(4) {
                     chunk[0] = 0;
@@ -583,7 +634,7 @@ impl State {
                                 let width = size.width;
                                 let height = size.height;
                                 debug!("Window resized to: {}x{}", width, height);
-                                
+
                                 // Check if we have a pending programmatic resize
                                 if let Some((pending_w, pending_h)) = self.pending_resize {
                                     // On Wayland, the compositor might send spurious resize events
@@ -595,15 +646,19 @@ impl State {
                                             width, height, pending_w, pending_h
                                         );
                                         // Re-apply the desired size
-                                        window.set_inner_size(LogicalSize::new(pending_w, pending_h));
+                                        window
+                                            .set_inner_size(LogicalSize::new(pending_w, pending_h));
                                         return;
                                     } else {
                                         // Got the expected size, clear the pending flag
-                                        debug!("Received expected resize to {}x{}", pending_w, pending_h);
+                                        debug!(
+                                            "Received expected resize to {}x{}",
+                                            pending_w, pending_h
+                                        );
                                         self.pending_resize = None;
                                     }
                                 }
-                                
+
                                 if width > 0 && height > 0 {
                                     // Recreate pixels buffer with new size
                                     if let Some(old_pixels) = self.pixels.take() {

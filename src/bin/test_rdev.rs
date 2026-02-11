@@ -1,7 +1,7 @@
 // Test binary for rdev key detection
 // Run with: cargo run --bin test_rdev
 
-use rdev::{listen, EventType, Key};
+use rdev::{listen, EventType};
 use std::io::{self, Write};
 
 fn callback(event: rdev::Event) {

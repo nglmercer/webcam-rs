@@ -114,9 +114,7 @@ impl CameraManager {
         if let Some(rx) = &self.frame_rx {
             // First, try to get the initial frame with timeout
             let initial_frame = match rx.recv_timeout(timeout) {
-                Ok(frame) => {
-                    Some(frame)
-                }
+                Ok(frame) => Some(frame),
                 Err(RecvTimeoutError::Timeout) => {
                     // Timeout is normal when waiting for frames - don't log
                     return Ok(None);

@@ -1,6 +1,10 @@
 use anyhow::Result;
+use std::sync::{Arc, Mutex};
 use tray_icon::{
-    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{
+        CheckMenuItem, CheckMenuItemBuilder, Menu, MenuId, MenuItemBuilder, PredefinedMenuItem,
+        Submenu,
+    },
     TrayIconBuilder,
 };
 
@@ -38,6 +42,17 @@ pub enum TrayEvent {
     Quit,
 }
 
+/// State struct to hold checkable menu items for dynamic updates
+pub struct TrayState {
+    pub always_on_top_item: CheckMenuItem,
+    pub borderless_item: CheckMenuItem,
+    pub camera_items: Vec<CheckMenuItem>,
+    pub size_small_item: CheckMenuItem,
+    pub size_medium_item: CheckMenuItem,
+    pub size_large_item: CheckMenuItem,
+    pub size_fullscreen_item: CheckMenuItem,
+}
+
 pub struct TrayManager {
     _tray_icon: tray_icon::TrayIcon,
     #[allow(dead_code)]
@@ -52,6 +67,9 @@ pub struct TrayManager {
     always_on_top: bool,
     #[allow(dead_code)]
     borderless: bool,
+    /// Shared state for menu items that can be checked/unchecked
+    #[allow(dead_code)]
+    state: Arc<Mutex<TrayState>>,
 }
 
 impl TrayManager {
@@ -64,16 +82,17 @@ impl TrayManager {
         event_callback: TrayEventCallback,
     ) -> Result<Self> {
         let camera_names = camera_names.to_vec();
-        let menu = Self::build_menu(
-            &camera_names,
+
+        // Create checkable menu items with initial states
+        let state = Self::create_menu_state(
             current_camera_index,
-            is_streaming,
             always_on_top,
             borderless,
             WindowSize::Medium,
+            camera_names.len(),
         )?;
 
-        // Create a simple icon (16x16 RGBA)
+        let menu = Self::build_menu_with_state(&camera_names, &state)?;
         let icon = Self::create_default_icon()?;
 
         let tray_icon = TrayIconBuilder::new()
@@ -81,6 +100,8 @@ impl TrayManager {
             .with_tooltip("Webcam Viewer")
             .with_icon(icon)
             .build()?;
+
+        let state = Arc::new(Mutex::new(state));
 
         Ok(Self {
             _tray_icon: tray_icon,
@@ -90,7 +111,140 @@ impl TrayManager {
             is_streaming,
             always_on_top,
             borderless,
+            state,
         })
+    }
+
+    /// Create the menu state with all checkable items
+    fn create_menu_state(
+        current_camera_index: usize,
+        always_on_top: bool,
+        borderless: bool,
+        current_size: WindowSize,
+        camera_count: usize,
+    ) -> Result<TrayState> {
+        // Create checkable items for boolean toggles using builder pattern
+        let always_on_top_item = CheckMenuItemBuilder::new()
+            .id(MenuId::new(ID_ALWAYS_ON_TOP))
+            .text("Always on Top")
+            .enabled(true)
+            .checked(always_on_top)
+            .build();
+
+        let borderless_item = CheckMenuItemBuilder::new()
+            .id(MenuId::new(ID_BORDERLESS))
+            .text("Borderless")
+            .enabled(true)
+            .checked(borderless)
+            .build();
+
+        // Create checkable items for camera selection
+        let camera_items: Vec<CheckMenuItem> = (0..camera_count)
+            .map(|idx| {
+                let item_id = format!("camera_{}", idx);
+                CheckMenuItemBuilder::new()
+                    .id(MenuId::new(&item_id))
+                    .text(format!("Camera {}", idx + 1))
+                    .enabled(true)
+                    .checked(idx == current_camera_index)
+                    .build()
+            })
+            .collect();
+
+        // Create checkable items for window sizes
+        let size_small_item = CheckMenuItemBuilder::new()
+            .id(MenuId::new(ID_SIZE_SMALL))
+            .text("Small (320x240)")
+            .enabled(true)
+            .checked(current_size == WindowSize::Small)
+            .build();
+
+        let size_medium_item = CheckMenuItemBuilder::new()
+            .id(MenuId::new(ID_SIZE_MEDIUM))
+            .text("Medium (640x480)")
+            .enabled(true)
+            .checked(current_size == WindowSize::Medium)
+            .build();
+
+        let size_large_item = CheckMenuItemBuilder::new()
+            .id(MenuId::new(ID_SIZE_LARGE))
+            .text("Large (1280x720)")
+            .enabled(true)
+            .checked(current_size == WindowSize::Large)
+            .build();
+
+        let size_fullscreen_item = CheckMenuItemBuilder::new()
+            .id(MenuId::new(ID_SIZE_FULLSCREEN))
+            .text("Fullscreen")
+            .enabled(true)
+            .checked(current_size == WindowSize::Fullscreen)
+            .build();
+
+        Ok(TrayState {
+            always_on_top_item,
+            borderless_item,
+            camera_items,
+            size_small_item,
+            size_medium_item,
+            size_large_item,
+            size_fullscreen_item,
+        })
+    }
+
+    /// Build menu using the state's checkable items
+    fn build_menu_with_state(_camera_names: &[String], state: &TrayState) -> Result<Menu> {
+        // Use builder pattern for MenuItem as well
+        let quit_item = MenuItemBuilder::new()
+            .id(MenuId::new(ID_QUIT))
+            .text("Quit")
+            .enabled(true)
+            .build();
+
+        let show_item = MenuItemBuilder::new()
+            .id(MenuId::new(ID_SHOW))
+            .text("Show")
+            .enabled(true)
+            .build();
+
+        let hide_item = MenuItemBuilder::new()
+            .id(MenuId::new(ID_HIDE))
+            .text("Hide")
+            .enabled(true)
+            .build();
+
+        let toggle_camera_item = MenuItemBuilder::new()
+            .id(MenuId::new(ID_TOGGLE_CAMERA))
+            .text("Toggle Camera")
+            .enabled(true)
+            .build();
+
+        // Camera selection submenu with checkable items
+        let camera_menu = Submenu::new("Select Camera", true);
+        for item in &state.camera_items {
+            camera_menu.append(item)?;
+        }
+
+        // Window size submenu with checkable items
+        let size_menu = Submenu::new("Window Size", true);
+        size_menu.append(&state.size_small_item)?;
+        size_menu.append(&state.size_medium_item)?;
+        size_menu.append(&state.size_large_item)?;
+        size_menu.append(&state.size_fullscreen_item)?;
+
+        // Build main menu
+        let tray_menu = Menu::new();
+        tray_menu.append(&show_item)?;
+        tray_menu.append(&hide_item)?;
+        tray_menu.append(&toggle_camera_item)?;
+        tray_menu.append(&PredefinedMenuItem::separator())?;
+        tray_menu.append(&state.always_on_top_item)?; // CheckMenuItem
+        tray_menu.append(&state.borderless_item)?; // CheckMenuItem
+        tray_menu.append(&size_menu)?;
+        tray_menu.append(&camera_menu)?;
+        tray_menu.append(&PredefinedMenuItem::separator())?;
+        tray_menu.append(&quit_item)?;
+
+        Ok(tray_menu)
     }
 
     fn create_default_icon() -> Result<tray_icon::Icon> {
@@ -140,141 +294,45 @@ impl TrayManager {
         in_body || in_lens || in_flash
     }
 
-    fn build_menu(
-        camera_names: &[String],
-        current_camera_index: usize,
-        is_streaming: bool,
-        always_on_top: bool,
-        borderless: bool,
-        current_size: WindowSize,
-    ) -> Result<Menu> {
-        let quit_item = MenuItem::with_id(ID_QUIT, "Quit", true, None);
-        let show_item = MenuItem::with_id(ID_SHOW, "Show", true, None);
-        let hide_item = MenuItem::with_id(ID_HIDE, "Hide", true, None);
-        let toggle_camera_item = MenuItem::with_id(
-            ID_TOGGLE_CAMERA,
-            if is_streaming {
-                "Disable Camera"
-            } else {
-                "Enable Camera"
-            },
-            true,
-            None,
-        );
-        let always_on_top_item = MenuItem::with_id(
-            ID_ALWAYS_ON_TOP,
-            if always_on_top {
-                "✓ Always on Top"
-            } else {
-                "Always on Top"
-            },
-            true,
-            None,
-        );
-        let borderless_item = MenuItem::with_id(
-            ID_BORDERLESS,
-            if borderless {
-                "✓ Borderless"
-            } else {
-                "Borderless"
-            },
-            true,
-            None,
-        );
-
-        // Camera selection submenu
-        let camera_menu = Submenu::new("Select Camera", true);
-        for (idx, name) in camera_names.iter().enumerate() {
-            let item_id = format!("camera_{}", idx);
-            let item = MenuItem::with_id(
-                &item_id,
-                format!(
-                    "{} {}",
-                    if idx == current_camera_index {
-                        "✓"
-                    } else {
-                        ""
-                    },
-                    name
-                ),
-                true,
-                None,
-            );
-            camera_menu.append(&item)?;
+    /// Update the always on top state
+    #[allow(dead_code)]
+    pub fn set_always_on_top(&self, value: bool) {
+        if let Ok(state) = self.state.lock() {
+            state.always_on_top_item.set_checked(value);
         }
+    }
 
-        // Window size submenu
-        let size_menu = Submenu::new("Window Size", true);
-        let small_item = MenuItem::with_id(
-            ID_SIZE_SMALL,
-            format!(
-                "{} Small (320x240)",
-                if current_size == WindowSize::Small {
-                    "✓"
-                } else {
-                    ""
-                }
-            ),
-            true,
-            None,
-        );
-        let medium_item = MenuItem::with_id(
-            ID_SIZE_MEDIUM,
-            format!(
-                "{} Medium (640x480)",
-                if current_size == WindowSize::Medium {
-                    "✓"
-                } else {
-                    ""
-                }
-            ),
-            true,
-            None,
-        );
-        let large_item = MenuItem::with_id(
-            ID_SIZE_LARGE,
-            format!(
-                "{} Large (1280x720)",
-                if current_size == WindowSize::Large {
-                    "✓"
-                } else {
-                    ""
-                }
-            ),
-            true,
-            None,
-        );
-        let fullscreen_item = MenuItem::with_id(
-            ID_SIZE_FULLSCREEN,
-            format!(
-                "{} Fullscreen",
-                if current_size == WindowSize::Fullscreen {
-                    "✓"
-                } else {
-                    ""
-                }
-            ),
-            true,
-            None,
-        );
-        size_menu.append(&small_item)?;
-        size_menu.append(&medium_item)?;
-        size_menu.append(&large_item)?;
-        size_menu.append(&fullscreen_item)?;
+    /// Update the borderless state
+    #[allow(dead_code)]
+    pub fn set_borderless(&self, value: bool) {
+        if let Ok(state) = self.state.lock() {
+            state.borderless_item.set_checked(value);
+        }
+    }
 
-        let tray_menu = Menu::new();
-        tray_menu.append(&show_item)?;
-        tray_menu.append(&hide_item)?;
-        tray_menu.append(&toggle_camera_item)?;
-        tray_menu.append(&PredefinedMenuItem::separator())?;
-        tray_menu.append(&always_on_top_item)?;
-        tray_menu.append(&borderless_item)?;
-        tray_menu.append(&size_menu)?;
-        tray_menu.append(&camera_menu)?;
-        tray_menu.append(&PredefinedMenuItem::separator())?;
-        tray_menu.append(&quit_item)?;
+    /// Update the selected camera
+    #[allow(dead_code)]
+    pub fn set_selected_camera(&self, index: usize) {
+        if let Ok(state) = self.state.lock() {
+            for (i, item) in state.camera_items.iter().enumerate() {
+                item.set_checked(i == index);
+            }
+        }
+    }
 
-        Ok(tray_menu)
+    /// Update the window size selection
+    #[allow(dead_code)]
+    pub fn set_window_size(&self, size: WindowSize) {
+        if let Ok(state) = self.state.lock() {
+            state.size_small_item.set_checked(size == WindowSize::Small);
+            state
+                .size_medium_item
+                .set_checked(size == WindowSize::Medium);
+            state.size_large_item.set_checked(size == WindowSize::Large);
+            state
+                .size_fullscreen_item
+                .set_checked(size == WindowSize::Fullscreen);
+        }
     }
 
     #[allow(dead_code)]
