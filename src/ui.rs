@@ -1,5 +1,5 @@
 use anyhow::Result;
-use log::{debug, error, warn};
+use log::{error, warn};
 use pixels::{Pixels, SurfaceTexture};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -158,20 +158,25 @@ impl State {
         )?;
 
         let hotkey_proxy = event_loop.create_proxy();
-        let hotkeys = HotkeyManager::new(move |action| {
-            let event = match action {
-                HotkeyAction::ToggleCamera => AppEvent::ToggleCamera,
-                HotkeyAction::MoveTop => AppEvent::MoveWindowTop,
-                HotkeyAction::MoveBottom => AppEvent::MoveWindowBottom,
-                HotkeyAction::MoveLeft => AppEvent::MoveWindowLeft,
-                HotkeyAction::MoveRight => AppEvent::MoveWindowRight,
-                HotkeyAction::MoveTopLeft => AppEvent::MoveWindowTopLeft,
-                HotkeyAction::MoveTopRight => AppEvent::MoveWindowTopRight,
-                HotkeyAction::MoveBottomLeft => AppEvent::MoveWindowBottomLeft,
-                HotkeyAction::MoveBottomRight => AppEvent::MoveWindowBottomRight,
-            };
-            let _ = hotkey_proxy.send_event(event);
-        })?;
+        // Clone the hotkeys config to pass to HotkeyManager
+        let hotkey_config = config.hotkeys.clone();
+        let hotkeys = HotkeyManager::new(
+            move |action| {
+                let event = match action {
+                    HotkeyAction::ToggleCamera => AppEvent::ToggleCamera,
+                    HotkeyAction::MoveTop => AppEvent::MoveWindowTop,
+                    HotkeyAction::MoveBottom => AppEvent::MoveWindowBottom,
+                    HotkeyAction::MoveLeft => AppEvent::MoveWindowLeft,
+                    HotkeyAction::MoveRight => AppEvent::MoveWindowRight,
+                    HotkeyAction::MoveTopLeft => AppEvent::MoveWindowTopLeft,
+                    HotkeyAction::MoveTopRight => AppEvent::MoveWindowTopRight,
+                    HotkeyAction::MoveBottomLeft => AppEvent::MoveWindowBottomLeft,
+                    HotkeyAction::MoveBottomRight => AppEvent::MoveWindowBottomRight,
+                };
+                let _ = hotkey_proxy.send_event(event);
+            },
+            hotkey_config,
+        )?;
 
         // Create the window
         let window = Arc::new(

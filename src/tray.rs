@@ -127,7 +127,7 @@ impl TrayManager {
 
     fn is_camera_pixel(x: u32, y: u32) -> bool {
         // Camera body (rectangle in the middle)
-        let in_body = x >= 2 && x < 14 && y >= 5 && y < 12;
+        let in_body = (2..14).contains(&x) && (5..12).contains(&y);
 
         // Camera lens (circle in the center)
         let dx = (x as i32 - 8).abs();
@@ -135,7 +135,7 @@ impl TrayManager {
         let in_lens = dx <= 2 && dy <= 2 && (dx + dy) <= 3;
 
         // Flash (small rectangle on top)
-        let in_flash = x >= 5 && x < 8 && y >= 3 && y < 5;
+        let in_flash = (5..8).contains(&x) && (3..5).contains(&y);
 
         in_body || in_lens || in_flash
     }
@@ -188,7 +188,7 @@ impl TrayManager {
             let item_id = format!("camera_{}", idx);
             let item = MenuItem::with_id(
                 &item_id,
-                &format!(
+                format!(
                     "{} {}",
                     if idx == current_camera_index {
                         "✓"
@@ -207,7 +207,7 @@ impl TrayManager {
         let size_menu = Submenu::new("Window Size", true);
         let small_item = MenuItem::with_id(
             ID_SIZE_SMALL,
-            &format!(
+            format!(
                 "{} Small (320x240)",
                 if current_size == WindowSize::Small {
                     "✓"
@@ -220,7 +220,7 @@ impl TrayManager {
         );
         let medium_item = MenuItem::with_id(
             ID_SIZE_MEDIUM,
-            &format!(
+            format!(
                 "{} Medium (640x480)",
                 if current_size == WindowSize::Medium {
                     "✓"
@@ -233,7 +233,7 @@ impl TrayManager {
         );
         let large_item = MenuItem::with_id(
             ID_SIZE_LARGE,
-            &format!(
+            format!(
                 "{} Large (1280x720)",
                 if current_size == WindowSize::Large {
                     "✓"
@@ -246,7 +246,7 @@ impl TrayManager {
         );
         let fullscreen_item = MenuItem::with_id(
             ID_SIZE_FULLSCREEN,
-            &format!(
+            format!(
                 "{} Fullscreen",
                 if current_size == WindowSize::Fullscreen {
                     "✓"

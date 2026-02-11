@@ -5,19 +5,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum WindowSize {
     Small,
+    #[default]
     Medium,
     Large,
     Fullscreen,
     Custom,
-}
-
-impl Default for WindowSize {
-    fn default() -> Self {
-        Self::Medium
-    }
 }
 
 impl WindowSize {

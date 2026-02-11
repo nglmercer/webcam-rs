@@ -1,6 +1,6 @@
 use anyhow::Result;
 use image::{ImageBuffer, RgbImage};
-use log::{error, warn};
+use log::warn;
 use nokhwa::buffer::Buffer;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
@@ -149,8 +149,8 @@ impl CameraManager {
             match frame.decode_image::<RgbFormat>() {
                 Ok(decoded) => {
                     let res = frame.resolution();
-                    let width = res.width_x as u32;
-                    let height = res.height_y as u32;
+                    let width = res.width_x;
+                    let height = res.height_y;
 
                     // Convert the decoded buffer to RgbImage
                     // decoded is an ImageBuffer, get the raw bytes
