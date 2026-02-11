@@ -2960,6 +2960,7 @@ dependencies = [
  "toml",
  "tray-icon",
  "winit",
+ "x11",
 ]
 
 [[package]]

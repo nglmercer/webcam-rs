@@ -38,3 +38,4 @@ env_logger = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.18", features = ["v3_24"] }
+x11 = { version = "2.21", features = ["xlib"] }

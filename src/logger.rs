@@ -23,11 +23,14 @@ pub fn init() {
             .filter_module("pixels", LevelFilter::Warn)
             .filter_level(LevelFilter::Debug);
     } else {
-        // En release: solo Warnings y Errors
+        // En release: Info level for our app, but filter noisy deps
         builder
+            .filter_module("wgpu", LevelFilter::Warn)
+            .filter_module("wgpu_core", LevelFilter::Warn)
             .filter_module("wgpu_hal", LevelFilter::Error) // Suppress "Suboptimal present" warnings
             .filter_module("naga", LevelFilter::Warn)
-            .filter_level(LevelFilter::Warn);
+            .filter_module("pixels", LevelFilter::Warn)
+            .filter_level(LevelFilter::Info);
     }
 
     builder

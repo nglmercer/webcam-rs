@@ -257,10 +257,36 @@ impl State {
             set_always_on_top(&window, true);
         }
 
-        // Create the pixels buffer
+        // Create the pixels buffer with retry logic
+        // On XWayland + release builds, the GPU surface may not be immediately
+        // available. Retry a few times with a short delay.
         debug!("Creating pixels buffer ({}x{})", final_width, final_height);
-        let surface_texture = SurfaceTexture::new(final_width, final_height, &*window);
-        let pixels = Pixels::new(final_width, final_height, surface_texture)?;
+        let pixels = {
+            let mut last_err = None;
+            let mut result = None;
+            for attempt in 0..3 {
+                let surface_texture = SurfaceTexture::new(final_width, final_height, &*window);
+                match Pixels::new(final_width, final_height, surface_texture) {
+                    Ok(p) => {
+                        if attempt > 0 {
+                            info!("Pixels buffer created on attempt {}", attempt + 1);
+                        }
+                        result = Some(p);
+                        break;
+                    }
+                    Err(e) => {
+                        warn!("Pixels creation attempt {} failed: {:?}", attempt + 1, e);
+                        last_err = Some(e);
+                        // Small delay before retry to let the display server settle
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+            }
+            match result {
+                Some(p) => p,
+                None => return Err(last_err.unwrap().into()),
+            }
+        };
         debug!("Pixels buffer created successfully");
 
         // Start the camera
@@ -487,36 +513,81 @@ impl State {
     fn render_frame(&mut self) {
         // Process pending resize first (debounced)
         if let Some((new_width, new_height)) = self.needs_resize.take() {
-            if let Some(window) = &self.window {
+            if new_width == 0 || new_height == 0 {
+                warn!(
+                    "Ignoring resize to invalid dimensions {}x{}",
+                    new_width, new_height
+                );
+            } else if let Some(window) = &self.window {
                 debug!(
                     "Processing debounced resize to {}x{}",
                     new_width, new_height
                 );
 
-                // Recreate the pixels buffer with new size
-                // Note: pixels 0.12 doesn't have resize(), so we need to recreate
-                if let Some(old_pixels) = self.pixels.take() {
-                    drop(old_pixels);
+                // Try to resize the existing surface first, then fall back to recreation
+                let mut recreated = false;
+                if let Some(pixels) = &mut self.pixels {
+                    // Resize the surface texture to match the new window size
+                    if pixels.resize_surface(new_width, new_height).is_err() {
+                        debug!("Surface resize failed, will recreate Pixels buffer");
+                    } else {
+                        // Also resize the internal pixel buffer
+                        if pixels.resize_buffer(new_width, new_height).is_err() {
+                            debug!("Buffer resize failed, will recreate Pixels buffer");
+                        } else {
+                            self.actual_window_size = (new_width, new_height);
+                            self.scale_cache_key = None;
+                            self.scale_cache_lookup.clear();
+                            recreated = true;
+                            debug!(
+                                "Pixels buffer resized in-place. actual_window_size = ({}, {})",
+                                new_width, new_height
+                            );
+                        }
+                    }
                 }
 
-                let surface_texture = SurfaceTexture::new(new_width, new_height, &**window);
-                match Pixels::new(new_width, new_height, surface_texture) {
-                    Ok(new_pixels) => {
-                        self.pixels = Some(new_pixels);
-                        self.actual_window_size = (new_width, new_height);
-                        self.current_window_size = WindowSize::Custom;
-                        // Invalidate scale cache on resize
-                        self.scale_cache_key = None;
-                        self.scale_cache_lookup.clear();
-                        debug!(
-                            "Pixels buffer recreated. actual_window_size = ({}, {})",
-                            new_width, new_height
-                        );
+                if !recreated {
+                    // Full recreation as fallback
+                    if let Some(old_pixels) = self.pixels.take() {
+                        drop(old_pixels);
                     }
-                    Err(e) => {
-                        error!("Failed to create new Pixels buffer: {:?}", e);
+
+                    // Retry surface creation (XWayland can be flaky)
+                    for attempt in 0..3 {
+                        let surface_texture = SurfaceTexture::new(new_width, new_height, &**window);
+                        match Pixels::new(new_width, new_height, surface_texture) {
+                            Ok(new_pixels) => {
+                                self.pixels = Some(new_pixels);
+                                self.actual_window_size = (new_width, new_height);
+                                self.scale_cache_key = None;
+                                self.scale_cache_lookup.clear();
+                                debug!(
+                                    "Pixels buffer recreated (attempt {}). actual_window_size = ({}, {})",
+                                    attempt + 1, new_width, new_height
+                                );
+                                break;
+                            }
+                            Err(e) => {
+                                if attempt == 2 {
+                                    error!(
+                                        "Failed to create new Pixels buffer after 3 attempts: {:?}",
+                                        e
+                                    );
+                                } else {
+                                    warn!(
+                                        "Pixels creation attempt {} failed: {:?}, retrying...",
+                                        attempt + 1,
+                                        e
+                                    );
+                                    std::thread::sleep(std::time::Duration::from_millis(50));
+                                }
+                            }
+                        }
                     }
                 }
+
+                self.current_window_size = WindowSize::Custom;
             }
         }
 
@@ -572,7 +643,9 @@ impl State {
                     );
 
                     if let Err(e) = pixels.render() {
-                        error!("Error rendering last frame: {:?}", e);
+                        warn!("Render error (cached frame): {:?} - will retry", e);
+                        // Surface may be lost, queue a resize to recreate it
+                        self.needs_resize = Some(self.actual_window_size);
                     }
                 }
                 return;
@@ -616,7 +689,9 @@ impl State {
                     );
 
                     if let Err(e) = pixels.render() {
-                        error!("Error rendering pixels: {:?}", e);
+                        warn!("Render error: {:?} - will recreate surface", e);
+                        // Surface may be lost, queue a resize to recreate it
+                        self.needs_resize = Some(self.actual_window_size);
                     }
                 }
             }
@@ -652,7 +727,8 @@ impl State {
                         );
 
                         if let Err(e) = pixels.render() {
-                            error!("Error rendering last frame: {:?}", e);
+                            warn!("Render error (last frame): {:?} - will recreate surface", e);
+                            self.needs_resize = Some(self.actual_window_size);
                         }
                     }
                 } else if let Some(pixels) = &mut self.pixels {

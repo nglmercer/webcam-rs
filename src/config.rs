@@ -123,10 +123,19 @@ pub struct ConfigManager {
 
 impl ConfigManager {
     pub fn new() -> Self {
-        // Try loading from current directory first (for development)
+        // Try multiple config locations in order of priority:
+        // 1. Current working directory (for development with `cargo run`)
+        // 2. Next to the executable binary (for release/installed builds)
+        // 3. User config directory (~/.config/webcam-rs/)
         let local_config_path = PathBuf::from("config.toml");
+
+        // Get the directory where the executable lives
+        let exe_config_path = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("config.toml")));
+
         let (config_path, config) = if local_config_path.exists() {
-            info!("Loading config from: {:?}", local_config_path);
+            info!("Loading config from CWD: {:?}", local_config_path);
             match Self::load_config(&local_config_path) {
                 Ok(cfg) => (local_config_path, cfg),
                 Err(e) => {
@@ -134,16 +143,38 @@ impl ConfigManager {
                     (local_config_path, Config::default())
                 }
             }
+        } else if let Some(ref exe_path) = exe_config_path {
+            if exe_path.exists() {
+                info!("Loading config from executable dir: {:?}", exe_path);
+                match Self::load_config(exe_path) {
+                    Ok(cfg) => (exe_path.clone(), cfg),
+                    Err(e) => {
+                        log::warn!("Failed to load exe-dir config: {}, using defaults", e);
+                        (exe_path.clone(), Config::default())
+                    }
+                }
+            } else {
+                // Fall back to user config directory
+                let config_path = Self::get_config_path();
+                info!("Loading config from user dir: {:?}", config_path);
+                let config = Self::load_config(&config_path).unwrap_or_else(|e| {
+                    log::warn!("Failed to load config: {}, using defaults", e);
+                    Config::default()
+                });
+                (config_path, config)
+            }
         } else {
             // Fall back to user config directory
             let config_path = Self::get_config_path();
-            info!("Loading config from: {:?}", config_path);
+            info!("Loading config from user dir: {:?}", config_path);
             let config = Self::load_config(&config_path).unwrap_or_else(|e| {
                 log::warn!("Failed to load config: {}, using defaults", e);
                 Config::default()
             });
             (config_path, config)
         };
+
+        info!("Config loaded from: {:?}", config_path);
 
         Self {
             config,
