@@ -1,5 +1,5 @@
 use anyhow::Result;
-use log::{debug, error, info, warn};
+use log::{error, info, warn};
 use rdev::{listen, EventType, Key};
 use std::collections::HashMap;
 use std::sync::{

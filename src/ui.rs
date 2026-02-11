@@ -83,6 +83,8 @@ struct State {
     available_cameras: Vec<String>,
     current_window_size: WindowSize,
     actual_window_size: (u32, u32),
+    /// Track the target size we're trying to set (to ignore spurious resize events on Wayland)
+    pending_resize: Option<(u32, u32)>,
 }
 
 impl State {
@@ -293,6 +295,7 @@ impl State {
             available_cameras,
             current_window_size,
             actual_window_size: (final_width, final_height),
+            pending_resize: None,
         })
     }
 
@@ -317,6 +320,10 @@ impl State {
             let (width, height) = size.dimensions();
 
             debug!("Resizing window to {}x{} via resize_window", width, height);
+
+            // Set the pending resize to track what we're trying to set
+            // This helps ignore spurious resize events on Wayland
+            self.pending_resize = Some((width, height));
 
             // Set the inner size of the window
             window.set_inner_size(LogicalSize::new(width, height));
@@ -353,6 +360,16 @@ impl State {
 
     fn move_window_to_position(&self, position: WindowPosition) {
         if let Some(window) = &self.window {
+            // Note: On Wayland, window positioning is not supported by the protocol.
+            // The compositor controls window positions. This call may be silently ignored.
+            #[cfg(target_os = "linux")]
+            {
+                // Check if we're running on Wayland
+                if std::env::var("WAYLAND_DISPLAY").is_ok() {
+                    debug!("Note: Window positioning is not supported on Wayland. The compositor controls window positions.");
+                }
+            }
+            
             let monitor = window
                 .current_monitor()
                 .unwrap_or_else(|| window.available_monitors().next().unwrap());
@@ -557,6 +574,27 @@ impl State {
                                 let width = size.width;
                                 let height = size.height;
                                 debug!("Window resized to: {}x{}", width, height);
+                                
+                                // Check if we have a pending programmatic resize
+                                if let Some((pending_w, pending_h)) = self.pending_resize {
+                                    // On Wayland, the compositor might send spurious resize events
+                                    // with the old size. We need to ignore those and wait for
+                                    // the correct size, or re-apply our desired size.
+                                    if width != pending_w || height != pending_h {
+                                        debug!(
+                                            "Ignoring spurious resize {}x{} (expecting {}x{}). Re-applying desired size.",
+                                            width, height, pending_w, pending_h
+                                        );
+                                        // Re-apply the desired size
+                                        window.set_inner_size(LogicalSize::new(pending_w, pending_h));
+                                        return;
+                                    } else {
+                                        // Got the expected size, clear the pending flag
+                                        debug!("Received expected resize to {}x{}", pending_w, pending_h);
+                                        self.pending_resize = None;
+                                    }
+                                }
+                                
                                 if width > 0 && height > 0 {
                                     // Recreate pixels buffer with new size
                                     if let Some(old_pixels) = self.pixels.take() {

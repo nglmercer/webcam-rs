@@ -148,7 +148,7 @@ impl CameraManager {
                 }
             }
             if drained_count > 0 {
-                debug!("Drained {} buffered frames", drained_count);
+            //    debug!("Drained {} buffered frames", drained_count);
             }
 
             Ok(latest_frame)
