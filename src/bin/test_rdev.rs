@@ -22,7 +22,7 @@ fn main() {
     println!("=== rdev Key Detection Test ===");
     println!("Press any keys to see their rdev::Key enum values");
     println!("Press Escape to quit\n");
-    
+
     // This will fail on Wayland without proper permissions
     if let Err(e) = listen(callback) {
         eprintln!("Error: Could not start rdev listener: {:?}", e);
@@ -30,6 +30,9 @@ fn main() {
         eprintln!("1. On Wayland: Need to run with input device permissions");
         eprintln!("2. Another application is capturing input");
         eprintln!("3. X11/Wayland display server access issues");
-        eprintln!("\nTry running with: sudo {}", std::env::args().next().unwrap_or("test_rdev".to_string()));
+        eprintln!(
+            "\nTry running with: sudo {}",
+            std::env::args().next().unwrap_or("test_rdev".to_string())
+        );
     }
 }

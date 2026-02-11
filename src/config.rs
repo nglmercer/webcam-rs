@@ -96,20 +96,8 @@ fn default_window_size() -> WindowSize {
 }
 
 fn default_hotkeys() -> HashMap<String, String> {
-    let mut hotkeys = HashMap::new();
-    hotkeys.insert("toggle_camera".to_string(), "F9".to_string());
-    hotkeys.insert("move_top".to_string(), "Super+Up".to_string());
-    hotkeys.insert("move_bottom".to_string(), "Super+Down".to_string());
-    hotkeys.insert("move_left".to_string(), "Super+Left".to_string());
-    hotkeys.insert("move_right".to_string(), "Super+Right".to_string());
-    hotkeys.insert("move_top_left".to_string(), "Super+Home".to_string());
-    hotkeys.insert("move_top_right".to_string(), "Super+End".to_string());
-    hotkeys.insert("move_bottom_left".to_string(), "Super+PageUp".to_string());
-    hotkeys.insert(
-        "move_bottom_right".to_string(),
-        "Super+PageDown".to_string(),
-    );
-    hotkeys
+    // No default hotkeys - only use those from config.toml
+    HashMap::new()
 }
 
 impl Default for Config {

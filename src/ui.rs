@@ -1,5 +1,5 @@
 use anyhow::Result;
-use log::{error, warn};
+use log::{debug, error, info, warn};
 use pixels::{Pixels, SurfaceTexture};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -87,11 +87,24 @@ struct State {
 
 impl State {
     fn new(event_loop: &EventLoop<AppEvent>) -> Result<Self> {
+        info!("Initializing application state...");
+
         // Load config first to get camera settings
+        debug!("Loading configuration...");
         let config_manager = ConfigManager::new();
         let config = config_manager.config();
+        info!(
+            "Configuration loaded (always_on_top: {}, start_minimized: {}, window_size: {:?})",
+            config.always_on_top, config.start_minimized, config.window_size
+        );
 
         // Create camera with settings from config
+        debug!(
+            "Creating camera with settings: frame_rate={}, resolution={}x{}",
+            config.camera.frame_rate,
+            config.camera.resolution_width,
+            config.camera.resolution_height
+        );
         let mut camera = CameraManager::with_settings(
             config.camera.frame_rate,
             (
@@ -105,6 +118,10 @@ impl State {
             .iter()
             .map(|c| c.name.clone())
             .collect::<Vec<_>>();
+        info!("Found {} available cameras", available_cameras.len());
+        for (idx, name) in available_cameras.iter().enumerate() {
+            debug!("  Camera {}: '{}'", idx, name);
+        }
 
         let always_on_top = Arc::new(AtomicBool::new(config.always_on_top));
         let borderless = Arc::new(AtomicBool::new(false));
@@ -129,13 +146,27 @@ impl State {
             (window_width, window_height)
         };
 
+        info!(
+            "Window size configuration: {:?} -> {}x{}",
+            current_window_size, final_width, final_height
+        );
+
         let proxy = event_loop.create_proxy();
         let current_index = camera.current_camera_index();
         let is_streaming = camera.is_streaming();
+        debug!(
+            "Camera initial state: index={}, streaming={}",
+            current_index, is_streaming
+        );
         let always_on_top_value = always_on_top.load(Ordering::SeqCst);
         let borderless_value = borderless.load(Ordering::SeqCst);
+        debug!(
+            "Window state: always_on_top={}, borderless={}",
+            always_on_top_value, borderless_value
+        );
 
         let event_callback = Box::new(move |tray_event: TrayEvent| {
+            debug!("Tray event received: {:?}", tray_event);
             let _ = proxy.send_event(match tray_event {
                 TrayEvent::Show => AppEvent::ShowWindow,
                 TrayEvent::Hide => AppEvent::HideWindow,
@@ -148,6 +179,7 @@ impl State {
             });
         });
 
+        debug!("Creating tray manager...");
         let tray = TrayManager::new(
             &available_cameras,
             current_index,
@@ -156,12 +188,18 @@ impl State {
             borderless_value,
             event_callback,
         )?;
+        info!("Tray manager created successfully");
 
         let hotkey_proxy = event_loop.create_proxy();
         // Clone the hotkeys config to pass to HotkeyManager
         let hotkey_config = config.hotkeys.clone();
+        debug!(
+            "Creating hotkey manager with {} hotkey bindings",
+            hotkey_config.len()
+        );
         let hotkeys = HotkeyManager::new(
             move |action| {
+                debug!("Hotkey action triggered: {:?}", action);
                 let event = match action {
                     HotkeyAction::ToggleCamera => AppEvent::ToggleCamera,
                     HotkeyAction::MoveTop => AppEvent::MoveWindowTop,
@@ -177,7 +215,9 @@ impl State {
             },
             hotkey_config,
         )?;
+        info!("Hotkey manager created successfully");
 
+        debug!("Creating window with title 'Webcam Viewer'...");
         // Create the window
         let window = Arc::new(
             WindowBuilder::new()
@@ -186,33 +226,60 @@ impl State {
                 .build(event_loop)?,
         );
 
+        debug!(
+            "Window created with initial logical size: {}x{}",
+            final_width, final_height
+        );
+
         // Set fullscreen if needed
         if current_window_size == WindowSize::Fullscreen {
+            debug!("Setting window to fullscreen mode");
             window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            // When entering fullscreen, we'll get a Resized event with the monitor size
         }
 
         // Set always on top from config
         if config.always_on_top {
+            debug!("Setting always_on_top from config");
             set_always_on_top(&window, true);
         }
 
         // Create the pixels buffer
+        debug!("Creating pixels buffer ({}x{})", final_width, final_height);
         let surface_texture = SurfaceTexture::new(final_width, final_height, &*window);
         let pixels = Pixels::new(final_width, final_height, surface_texture)?;
+        debug!("Pixels buffer created successfully");
 
         // Start the camera
+        debug!("Starting camera on index 0...");
         if let Err(e) = camera.start(0) {
             warn!("Failed to start camera: {:?}", e);
+        } else {
+            info!("Camera started successfully on index 0");
         }
 
         // Set initial visibility based on config
         if config.start_minimized {
+            debug!("Setting window visibility to false (start_minimized)");
             window.set_visible(false);
+        } else {
+            debug!("Window will be visible on startup");
         }
 
         // Request initial redraw to ensure window is displayed
         window.request_redraw();
 
+        debug!(
+            "Window created with initial size: {}x{}",
+            final_width, final_height
+        );
+        debug!(
+            "actual_window_size initialized to: ({}, {})",
+            final_width, final_height
+        );
+        debug!("current_window_size: {:?}", current_window_size);
+
+        info!("Application state initialized successfully");
         Ok(Self {
             camera,
             config: config_manager,
@@ -232,8 +299,10 @@ impl State {
     fn resize_window(&mut self, size: WindowSize) {
         if let Some(window) = &self.window {
             if size == WindowSize::Fullscreen {
+                debug!("Setting fullscreen mode via resize_window");
                 window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                 self.current_window_size = size;
+                // Don't save config yet - wait for the actual Resized event with monitor size
                 // Update config
                 self.config.config_mut().window_size = size;
                 if let Err(e) = self.config.save() {
@@ -247,6 +316,8 @@ impl State {
 
             let (width, height) = size.dimensions();
 
+            debug!("Resizing window to {}x{} via resize_window", width, height);
+
             // Set the inner size of the window
             window.set_inner_size(LogicalSize::new(width, height));
 
@@ -259,6 +330,12 @@ impl State {
             if let Ok(new_pixels) = Pixels::new(width, height, surface_texture) {
                 self.pixels = Some(new_pixels);
                 self.actual_window_size = (width, height);
+                debug!(
+                    "Pixels buffer recreated in resize_window. actual_window_size = ({}, {})",
+                    width, height
+                );
+            } else {
+                error!("Failed to create new Pixels buffer in resize_window");
             }
 
             self.current_window_size = size;
@@ -454,22 +531,24 @@ impl State {
                                 let _ = self.camera.stop();
                                 *control_flow = ControlFlow::Exit;
                             }
-                            WindowEvent::KeyboardInput { input, .. } => {
-                                use winit::event::VirtualKeyCode;
-                                if let Some(VirtualKeyCode::F9) = input.virtual_keycode {
-                                    let _ = self.camera.toggle();
-                                }
+                            WindowEvent::KeyboardInput { .. } => {
+                                // No hardcoded shortcuts - all keyboard shortcuts are handled via hotkeys.rs
                             }
                             WindowEvent::Resized(size) => {
                                 // Handle window resize - update pixels buffer
                                 let width = size.width;
                                 let height = size.height;
+                                debug!("Window resized to: {}x{}", width, height);
                                 if width > 0 && height > 0 {
                                     // Recreate pixels buffer with new size
                                     if let Some(old_pixels) = self.pixels.take() {
                                         drop(old_pixels);
                                     }
 
+                                    debug!(
+                                        "Creating new SurfaceTexture with size {}x{}",
+                                        width, height
+                                    );
                                     let surface_texture =
                                         SurfaceTexture::new(width, height, &**window);
                                     if let Ok(new_pixels) =
@@ -477,7 +556,15 @@ impl State {
                                     {
                                         self.pixels = Some(new_pixels);
                                         self.actual_window_size = (width, height);
+                                        debug!("Pixels buffer recreated successfully. actual_window_size = ({}, {})", width, height);
+                                        // Also update current_window_size to match the actual size.
+                                        // We use Custom for arbitrary sizes.
+                                        self.current_window_size = WindowSize::Custom;
+                                    } else {
+                                        error!("Failed to create new Pixels buffer");
                                     }
+                                } else {
+                                    warn!("Invalid resize dimensions: {}x{}", width, height);
                                 }
                             }
                             WindowEvent::Destroyed => {}
@@ -518,12 +605,14 @@ impl State {
                 }
             }
             AppEvent::ToggleCamera => {
+                debug!("AppEvent::ToggleCamera received");
                 let _ = self.camera.toggle();
                 if let Some(window) = &self.window {
                     window.request_redraw();
                 }
             }
             AppEvent::SetAlwaysOnTop(enabled) => {
+                info!("Setting always_on_top to {}", enabled);
                 self.always_on_top.store(enabled, Ordering::SeqCst);
                 if let Some(window) = &self.window {
                     set_always_on_top(window, enabled);
@@ -535,47 +624,65 @@ impl State {
                 }
             }
             AppEvent::SetBorderless(enabled) => {
+                info!("Setting borderless to {}", enabled);
                 self.borderless.store(enabled, Ordering::SeqCst);
                 if let Some(window) = &self.window {
                     window.set_decorations(!enabled);
                 }
             }
             AppEvent::SelectCamera(index) => {
+                info!("Selecting camera index {}", index);
                 if index < self.available_cameras.len() {
                     let _ = self.camera.set_camera(index);
                     if let Some(window) = &self.window {
                         window.request_redraw();
                     }
+                } else {
+                    warn!(
+                        "Camera index {} out of bounds (max: {})",
+                        index,
+                        self.available_cameras.len()
+                    );
                 }
             }
             AppEvent::MoveWindowTop => {
+                debug!("Moving window to top");
                 self.move_window_to_position(WindowPosition::Top);
             }
             AppEvent::MoveWindowBottom => {
+                debug!("Moving window to bottom");
                 self.move_window_to_position(WindowPosition::Bottom);
             }
             AppEvent::MoveWindowLeft => {
+                debug!("Moving window to left");
                 self.move_window_to_position(WindowPosition::Left);
             }
             AppEvent::MoveWindowRight => {
+                debug!("Moving window to right");
                 self.move_window_to_position(WindowPosition::Right);
             }
             AppEvent::MoveWindowTopLeft => {
+                debug!("Moving window to top-left");
                 self.move_window_to_position(WindowPosition::TopLeft);
             }
             AppEvent::MoveWindowTopRight => {
+                debug!("Moving window to top-right");
                 self.move_window_to_position(WindowPosition::TopRight);
             }
             AppEvent::MoveWindowBottomLeft => {
+                debug!("Moving window to bottom-left");
                 self.move_window_to_position(WindowPosition::BottomLeft);
             }
             AppEvent::MoveWindowBottomRight => {
+                debug!("Moving window to bottom-right");
                 self.move_window_to_position(WindowPosition::BottomRight);
             }
             AppEvent::SetWindowSize(size) => {
+                info!("Setting window size to {:?}", size);
                 self.resize_window(size);
             }
             AppEvent::Quit => {
+                info!("Quit requested");
                 self.quit_requested.store(true, Ordering::SeqCst);
                 let _ = self.camera.stop();
             }

@@ -1,6 +1,6 @@
 use anyhow::Result;
 use image::{ImageBuffer, RgbImage};
-use log::warn;
+use log::{debug, error, info, warn};
 use nokhwa::buffer::Buffer;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
@@ -58,18 +58,31 @@ impl CameraManager {
     }
 
     fn enumerate_cameras() -> Result<Vec<CameraInfo>> {
-        let camera_infos = nokhwa::query(nokhwa::utils::ApiBackend::Auto)?;
+        debug!("Enumerating available cameras...");
+        let camera_infos = match nokhwa::query(nokhwa::utils::ApiBackend::Auto) {
+            Ok(infos) => {
+                info!("Found {} camera(s) from nokhwa query", infos.len());
+                infos
+            }
+            Err(e) => {
+                error!("Failed to query cameras: {:?}", e);
+                anyhow::bail!("Failed to query cameras: {:?}", e);
+            }
+        };
 
         let mut result = Vec::new();
         for (idx, info) in camera_infos.into_iter().enumerate() {
             let name = info.human_name();
+            debug!("Camera {}: name='{}'", idx, name);
             result.push(CameraInfo { index: idx, name });
         }
 
         if result.is_empty() {
+            error!("No cameras found after enumeration");
             anyhow::bail!("No cameras found");
         }
 
+        info!("Successfully enumerated {} cameras", result.len());
         Ok(result)
     }
 
@@ -96,13 +109,22 @@ impl CameraManager {
     }
 
     /// Get the latest frame, discarding any buffered frames to avoid desynchronization
+    /// Returns None if timeout occurs or channel is disconnected
     pub fn try_get_frame(&mut self, timeout: Duration) -> Result<Option<RgbImage>> {
+        debug!("try_get_frame called (timeout: {:?})", timeout);
         if let Some(rx) = &self.frame_rx {
             // First, try to get the initial frame with timeout
             let initial_frame = match rx.recv_timeout(timeout) {
-                Ok(frame) => Some(frame),
-                Err(RecvTimeoutError::Timeout) => return Ok(None),
+                Ok(frame) => {
+                    debug!("Received frame ({}x{})", frame.width(), frame.height());
+                    Some(frame)
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    debug!("Frame receive timeout");
+                    return Ok(None);
+                }
                 Err(RecvTimeoutError::Disconnected) => {
+                    warn!("Frame channel disconnected");
                     self.frame_rx = None;
                     return Ok(None);
                 }
@@ -110,39 +132,64 @@ impl CameraManager {
 
             // Now drain any additional frames that have accumulated, keeping only the latest
             let mut latest_frame = initial_frame;
+            let mut drained_count = 0;
             loop {
                 match rx.try_recv() {
-                    Ok(frame) => latest_frame = Some(frame),
+                    Ok(frame) => {
+                        latest_frame = Some(frame);
+                        drained_count += 1;
+                    }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
+                        warn!("Frame channel disconnected during drain");
                         self.frame_rx = None;
                         break;
                     }
                 }
             }
+            if drained_count > 0 {
+                debug!("Drained {} buffered frames", drained_count);
+            }
 
             Ok(latest_frame)
         } else {
+            debug!("No frame receiver available (camera not streaming?)");
             Ok(None)
         }
     }
 
     pub fn start(&mut self, index: usize) -> Result<()> {
+        debug!("Starting camera at index {}", index);
         let _ = self.stop();
 
         if index >= self.available_cameras.len() {
+            error!(
+                "Camera index {} out of bounds (max: {})",
+                index,
+                self.available_cameras.len()
+            );
             anyhow::bail!("Camera index {} out of bounds", index);
         }
 
         let camera_index = CameraIndex::Index(index as u32);
+        info!(
+            "Starting camera '{}' (index: {}, frame_rate: {}, resolution: {}x{})",
+            self.available_cameras[index].name,
+            index,
+            self.frame_rate,
+            self.resolution.0,
+            self.resolution.1
+        );
 
         // Use AbsoluteHighestFrameRate for best performance
         let requested =
             RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
+        debug!("Requested format: {:?}", requested);
 
         // Use bounded channel with small capacity to prevent frame accumulation
         let (tx, rx) = mpsc::sync_channel(2);
         self.frame_rx = Some(rx);
+        debug!("Created frame channel with capacity 2");
 
         let mut camera = CallbackCamera::new(camera_index, requested, move |frame: Buffer| {
             // Use decode_image to properly convert the frame to RGB format
@@ -164,12 +211,14 @@ impl CameraManager {
                     let _ = tx.try_send(img_buf);
                 }
                 Err(e) => {
-                    warn!("Error decoding frame: {:?}", e);
+                    warn!("Error decoding frame from camera: {:?}", e);
                 }
             }
         })?;
 
+        debug!("CallbackCamera created, opening stream...");
         camera.open_stream()?;
+        info!("Camera stream started successfully");
 
         self.camera = Some(camera);
         self.current_index = index;
@@ -179,25 +228,43 @@ impl CameraManager {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        debug!("Stopping camera (current_index: {})", self.current_index);
         if let Some(mut camera) = self.camera.take() {
+            debug!("Calling stop_stream on camera");
             let _ = camera.stop_stream();
+            debug!("Camera stream stopped");
+        } else {
+            debug!("No active camera to stop");
         }
         self.frame_rx = None;
         self.is_streaming = false;
+        info!("Camera stopped");
         Ok(())
     }
 
     pub fn toggle(&mut self) -> Result<()> {
+        debug!(
+            "Toggling camera (currently streaming: {})",
+            self.is_streaming
+        );
         if self.is_streaming {
+            debug!("Stopping camera via toggle");
             self.stop()
         } else {
+            debug!("Starting camera via toggle");
             self.start(self.current_index)
         }
     }
 
     pub fn set_camera(&mut self, index: usize) -> Result<()> {
         if index != self.current_index {
+            info!(
+                "Switching camera from index {} to {}",
+                self.current_index, index
+            );
             self.start(index)?;
+        } else {
+            debug!("Camera already at index {}, no change needed", index);
         }
         Ok(())
     }

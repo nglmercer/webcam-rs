@@ -1,31 +1,30 @@
 use log::LevelFilter;
 
-/// Initialize the logger
-/// In debug builds, initializes env_logger with default filter (info level)
-/// In release builds, initializes a no-op logger that discards all log messages
+/// Initialize the logger with improved formatting and filtering
+///
+/// Features:
+/// - Timestamps in all log messages
+/// - Module name and log level
+/// - Colors for different log levels (in debug mode)
+/// - Configurable via RUST_LOG environment variable
+/// - In release mode, defaults to Warn level to catch issues in production
 pub fn init() {
-    if cfg!(debug_assertions) {
-        // In debug mode, initialize env_logger
-        env_logger::Builder::new()
-            .filter_level(LevelFilter::Info)
-            .parse_default_env()
-            .init();
-        log::info!("Logger initialized in debug mode");
+    // Always use env_logger, even in release
+    // Users can control verbosity with RUST_LOG env var
+    // Default: info in debug, warn in release
+    let default_filter = if cfg!(debug_assertions) {
+        LevelFilter::Debug
     } else {
-        // In release mode, initialize a no-op logger
-        struct NoOpLogger;
+        LevelFilter::Warn
+    };
 
-        impl log::Log for NoOpLogger {
-            fn enabled(&self, _metadata: &log::Metadata) -> bool {
-                false
-            }
+    env_logger::Builder::new()
+        .filter_level(default_filter)
+        .format_timestamp_millis()
+        .format_level(true)
+        .format_target(true)
+        .parse_default_env()
+        .init();
 
-            fn log(&self, _record: &log::Record) {}
-
-            fn flush(&self) {}
-        }
-
-        let _ = log::set_boxed_logger(Box::new(NoOpLogger))
-            .map(|()| log::set_max_level(LevelFilter::Off));
-    }
+    log::info!("Logger initialized in debug mode");
 }

@@ -2,6 +2,7 @@
 name = "webcam-rs"
 version = "0.1.0"
 edition = "2021"
+default-run = "webcam-rs"
 
 [dependencies]
 winit = { version = "0.28", features = ["wayland"] }
