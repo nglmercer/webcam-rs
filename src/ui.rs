@@ -85,6 +85,8 @@ struct State {
     actual_window_size: (u32, u32),
     /// Track the target size we're trying to set (to ignore spurious resize events on Wayland)
     pending_resize: Option<(u32, u32)>,
+    /// Store the last valid frame to prevent flickering when no new frame is available
+    last_frame: Option<image::RgbImage>,
 }
 
 impl State {
@@ -296,6 +298,7 @@ impl State {
             current_window_size,
             actual_window_size: (final_width, final_height),
             pending_resize: None,
+            last_frame: None,
         })
     }
 
@@ -364,8 +367,14 @@ impl State {
             // The compositor controls window positions. This call may be silently ignored.
             #[cfg(target_os = "linux")]
             {
-                // Check if we're running on Wayland
-                if std::env::var("WAYLAND_DISPLAY").is_ok() {
+                // Check if we're actually running on Wayland backend (not just that Wayland is available)
+                // If GDK_BACKEND or WINIT_UNIX_BACKEND is set to x11, we're using X11 even if WAYLAND_DISPLAY is set
+                let forced_x11 = std::env::var("GDK_BACKEND").map(|v| v == "x11").unwrap_or(false)
+                    || std::env::var("WINIT_UNIX_BACKEND").map(|v| v == "x11").unwrap_or(false);
+                let has_wayland = std::env::var("WAYLAND_DISPLAY").is_ok();
+                
+                // Only warn about Wayland if we're actually using Wayland (not forced X11)
+                if has_wayland && !forced_x11 {
                     debug!("Note: Window positioning is not supported on Wayland. The compositor controls window positions.");
                 }
             }
@@ -514,7 +523,7 @@ impl State {
             return;
         }
 
-        // Use Poll for smooth video rendering
+        // Use Poll for smooth video rendering - this is necessary for continuous frame processing
         *control_flow = ControlFlow::Poll;
 
         // Process GTK events on Linux (must be on main thread, non-blocking)
@@ -636,7 +645,8 @@ impl State {
                 self.render_frame();
             }
             Event::RedrawEventsCleared => {
-                // Request redraw if streaming
+                // Request redraw if streaming - this creates a continuous render loop
+                // The ControlFlow::Wait above will be overridden by the redraw request
                 if self.camera.is_streaming() {
                     if let Some(window) = &self.window {
                         window.request_redraw();

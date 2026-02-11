@@ -111,16 +111,14 @@ impl CameraManager {
     /// Get the latest frame, discarding any buffered frames to avoid desynchronization
     /// Returns None if timeout occurs or channel is disconnected
     pub fn try_get_frame(&mut self, timeout: Duration) -> Result<Option<RgbImage>> {
-        //debug!("try_get_frame called (timeout: {:?})", timeout);
         if let Some(rx) = &self.frame_rx {
             // First, try to get the initial frame with timeout
             let initial_frame = match rx.recv_timeout(timeout) {
                 Ok(frame) => {
-                    //debug!("Received frame ({}x{})", frame.width(), frame.height());
                     Some(frame)
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    debug!("Frame receive timeout");
+                    // Timeout is normal when waiting for frames - don't log
                     return Ok(None);
                 }
                 Err(RecvTimeoutError::Disconnected) => {
@@ -132,12 +130,10 @@ impl CameraManager {
 
             // Now drain any additional frames that have accumulated, keeping only the latest
             let mut latest_frame = initial_frame;
-            let mut drained_count = 0;
             loop {
                 match rx.try_recv() {
                     Ok(frame) => {
                         latest_frame = Some(frame);
-                        drained_count += 1;
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
@@ -147,13 +143,9 @@ impl CameraManager {
                     }
                 }
             }
-            if drained_count > 0 {
-            //    debug!("Drained {} buffered frames", drained_count);
-            }
-
             Ok(latest_frame)
         } else {
-            debug!("No frame receiver available (camera not streaming?)");
+            // No frame receiver - camera not streaming
             Ok(None)
         }
     }

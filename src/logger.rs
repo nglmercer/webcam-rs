@@ -18,11 +18,16 @@ pub fn init() {
         builder
             .filter_module("wgpu", LevelFilter::Warn)
             .filter_module("wgpu_core", LevelFilter::Warn)
+            .filter_module("wgpu_hal", LevelFilter::Error) // Suppress "Suboptimal present" warnings
+            .filter_module("naga", LevelFilter::Warn) // Suppress shader compilation debug logs
             .filter_module("pixels", LevelFilter::Warn)
             .filter_level(LevelFilter::Debug);
     } else {
         // En release: solo Warnings y Errors
-        builder.filter_level(LevelFilter::Warn);
+        builder
+            .filter_module("wgpu_hal", LevelFilter::Error) // Suppress "Suboptimal present" warnings
+            .filter_module("naga", LevelFilter::Warn)
+            .filter_level(LevelFilter::Warn);
     }
 
     builder
