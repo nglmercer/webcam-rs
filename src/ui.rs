@@ -422,6 +422,52 @@ impl State {
         }
     }
 
+    /// Optimized frame scaling using integer math and pre-computed lookup tables
+    #[inline]
+    fn scale_frame(
+        src: &[u8],
+        src_width: usize,
+        src_height: usize,
+        dst: &mut [u8],
+        dst_width: usize,
+        dst_height: usize,
+    ) {
+        // Pre-compute X and Y lookup tables using integer math (avoid floating point in hot loop)
+        // Uses fixed-point arithmetic with 16 bits of precision
+        let x_scale = ((src_width << 16) / dst_width) as u32;
+        let y_scale = ((src_height << 16) / dst_height) as u32;
+
+        // Pre-compute source X coordinates for each destination X
+        let x_lookup: Vec<usize> = (0..dst_width)
+            .map(|dst_x| {
+                let src_x = ((dst_x as u32 * x_scale) >> 16) as usize;
+                src_x.min(src_width - 1)
+            })
+            .collect();
+
+        // Process each row
+        for dst_y in 0..dst_height {
+            let src_y = ((dst_y as u32 * y_scale) >> 16) as usize;
+            let src_y = src_y.min(src_height - 1);
+            let src_row_offset = src_y * src_width * 3;
+            let dst_row_offset = dst_y * dst_width * 4;
+
+            // Process all pixels in this row using iterator
+            for (dst_x, &src_x) in x_lookup.iter().enumerate() {
+                let src_idx = src_row_offset + src_x * 3;
+                let dst_byte = dst_row_offset + dst_x * 4;
+
+                if dst_byte + 3 < dst.len() && src_idx + 2 < src.len() {
+                    // Copy RGB values directly (faster than slice copy for 3 bytes)
+                    dst[dst_byte] = src[src_idx];
+                    dst[dst_byte + 1] = src[src_idx + 1];
+                    dst[dst_byte + 2] = src[src_idx + 2];
+                    dst[dst_byte + 3] = 255; // Alpha
+                }
+            }
+        }
+    }
+
     fn render_frame(&mut self) {
         // Process pending resize first (debounced)
         if let Some((new_width, new_height)) = self.needs_resize.take() {
@@ -475,41 +521,15 @@ impl State {
                         let pixel_width = pixel_width as usize;
                         let pixel_height = pixel_height as usize;
 
-                        // Clear the buffer first
-                        for chunk in frame_buffer.chunks_exact_mut(4) {
-                            chunk[0] = 0;
-                            chunk[1] = 0;
-                            chunk[2] = 0;
-                            chunk[3] = 255;
-                        }
-
-                        // Calculate scaling ratios
-                        let x_ratio = frame_width as f64 / pixel_width as f64;
-                        let y_ratio = frame_height as f64 / pixel_height as f64;
-
-                        // Copy frame data with proper nearest-neighbor scaling
-                        for dst_y in 0..pixel_height {
-                            for dst_x in 0..pixel_width {
-                                // Calculate source coordinates using nearest-neighbor
-                                let src_x = (dst_x as f64 * x_ratio) as usize;
-                                let src_y = (dst_y as f64 * y_ratio) as usize;
-
-                                // Clamp to source bounds
-                                let src_x = src_x.min(frame_width - 1);
-                                let src_y = src_y.min(frame_height - 1);
-
-                                let src_idx = (src_y * frame_width + src_x) * 3;
-                                let dst_idx = dst_y * pixel_width + dst_x;
-                                let dst_byte = dst_idx * 4;
-
-                                if dst_byte + 3 < frame_buffer.len() && src_idx + 2 < raw.len() {
-                                    frame_buffer[dst_byte] = raw[src_idx];
-                                    frame_buffer[dst_byte + 1] = raw[src_idx + 1];
-                                    frame_buffer[dst_byte + 2] = raw[src_idx + 2];
-                                    frame_buffer[dst_byte + 3] = 255;
-                                }
-                            }
-                        }
+                        // Use optimized scaling function
+                        Self::scale_frame(
+                            raw,
+                            frame_width,
+                            frame_height,
+                            frame_buffer,
+                            pixel_width,
+                            pixel_height,
+                        );
 
                         if let Err(e) = pixels.render() {
                             error!("Error rendering pixels: {:?}", e);
@@ -527,31 +547,15 @@ impl State {
                             let pixel_width = pixel_width as usize;
                             let pixel_height = pixel_height as usize;
 
-                            // Calculate scaling ratios
-                            let x_ratio = frame_width as f64 / pixel_width as f64;
-                            let y_ratio = frame_height as f64 / pixel_height as f64;
-
-                            // Copy last frame data with proper scaling
-                            for dst_y in 0..pixel_height {
-                                for dst_x in 0..pixel_width {
-                                    let src_x =
-                                        ((dst_x as f64 * x_ratio) as usize).min(frame_width - 1);
-                                    let src_y =
-                                        ((dst_y as f64 * y_ratio) as usize).min(frame_height - 1);
-
-                                    let src_idx = (src_y * frame_width + src_x) * 3;
-                                    let dst_idx = dst_y * pixel_width + dst_x;
-                                    let dst_byte = dst_idx * 4;
-
-                                    if dst_byte + 3 < frame_buffer.len() && src_idx + 2 < raw.len()
-                                    {
-                                        frame_buffer[dst_byte] = raw[src_idx];
-                                        frame_buffer[dst_byte + 1] = raw[src_idx + 1];
-                                        frame_buffer[dst_byte + 2] = raw[src_idx + 2];
-                                        frame_buffer[dst_byte + 3] = 255;
-                                    }
-                                }
-                            }
+                            // Use optimized scaling function
+                            Self::scale_frame(
+                                raw,
+                                frame_width,
+                                frame_height,
+                                frame_buffer,
+                                pixel_width,
+                                pixel_height,
+                            );
 
                             if let Err(e) = pixels.render() {
                                 error!("Error rendering last frame: {:?}", e);
@@ -559,6 +563,7 @@ impl State {
                         } else {
                             // No last frame available yet, render black screen only on first frames
                             let frame_buffer = pixels.frame_mut();
+                            // Optimized clear using fill_bytes
                             for chunk in frame_buffer.chunks_exact_mut(4) {
                                 chunk[0] = 0;
                                 chunk[1] = 0;

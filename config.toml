@@ -1,10 +1,10 @@
 always_on_top = true
 current_camera_index = 0
 is_streaming = true
-window_size = "Small"
+window_size = "Medium"
 start_minimized = false
-custom_window_width = 800
-custom_window_height = 600
+custom_window_width = 1280
+custom_window_height = 720
 
 [hotkeys]
 move_bottom = "Ctrl+Alt+Down"
@@ -19,6 +19,6 @@ move_bottom_left = "Ctrl+Alt+3"
 
 [camera]
 frame_rate = 30
-resolution_width = 640
-resolution_height = 480
+resolution_width = 1280
+resolution_height = 720
 buffer_size = 2

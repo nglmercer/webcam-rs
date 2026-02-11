@@ -18,11 +18,11 @@ pub enum WindowSize {
 impl WindowSize {
     pub fn dimensions(&self) -> (u32, u32) {
         match self {
-            WindowSize::Small => (320, 240),
-            WindowSize::Medium => (640, 480),
-            WindowSize::Large => (1280, 720),
-            WindowSize::Fullscreen => (0, 0), // Special case - use monitor size
-            WindowSize::Custom => (640, 480), // Default custom size
+            WindowSize::Small => (640, 480),   // Minimum 480p
+            WindowSize::Medium => (1280, 720), // Default 720p
+            WindowSize::Large => (1920, 1080), // 1080p
+            WindowSize::Fullscreen => (0, 0),  // Special case - use monitor size
+            WindowSize::Custom => (1280, 720), // Default custom size 720p
         }
     }
 }
@@ -43,18 +43,18 @@ fn default_frame_rate() -> u32 {
     30
 }
 fn default_resolution_width() -> u32 {
-    640
+    1280
 }
 fn default_resolution_height() -> u32 {
-    480
+    720
 }
 
 impl Default for CameraSettings {
     fn default() -> Self {
         Self {
             frame_rate: 30,
-            resolution_width: 640,
-            resolution_height: 480,
+            resolution_width: 1280,
+            resolution_height: 720,
             buffer_size: 2,
         }
     }
@@ -86,13 +86,13 @@ fn default_is_streaming() -> bool {
     true
 }
 fn default_custom_width() -> u32 {
-    800
+    1280
 }
 fn default_custom_height() -> u32 {
-    600
+    720
 }
 fn default_window_size() -> WindowSize {
-    WindowSize::Medium
+    WindowSize::Medium // 720p by default
 }
 
 fn default_hotkeys() -> HashMap<String, String> {
@@ -107,11 +107,11 @@ impl Default for Config {
             current_camera_index: 0,
             is_streaming: true,
             hotkeys: default_hotkeys(),
-            window_size: WindowSize::Medium,
+            window_size: WindowSize::Medium, // 720p
             start_minimized: false,
-            camera: CameraSettings::default(),
-            custom_window_width: 800,
-            custom_window_height: 600,
+            camera: CameraSettings::default(), // 720p 30fps
+            custom_window_width: 1280,
+            custom_window_height: 720,
         }
     }
 }
