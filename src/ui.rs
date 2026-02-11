@@ -5,6 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+use std::time::Instant;
 use winit::{
     dpi::{LogicalSize, PhysicalPosition},
     event::{Event, WindowEvent},
@@ -89,6 +90,12 @@ struct State {
     last_frame: Option<image::RgbImage>,
     /// Flag to indicate pixels buffer needs resize (debounced)
     needs_resize: Option<(u32, u32)>,
+    /// Cache for scaling lookup tables to avoid recomputation every frame
+    /// Key is (src_width, dst_width)
+    scale_cache_key: Option<(usize, usize)>,
+    scale_cache_lookup: Vec<usize>,
+    /// Frame timing for adaptive rendering
+    last_frame_time: Instant,
 }
 
 impl State {
@@ -302,6 +309,9 @@ impl State {
             pending_resize: None,
             last_frame: None,
             needs_resize: None,
+            scale_cache_key: None,
+            scale_cache_lookup: Vec::new(),
+            last_frame_time: Instant::now(),
         })
     }
 
@@ -422,7 +432,8 @@ impl State {
         }
     }
 
-    /// Optimized frame scaling using integer math and pre-computed lookup tables
+    /// Optimized frame scaling using integer math and cached lookup tables
+    /// This is a static method to avoid borrow checker issues
     #[inline]
     fn scale_frame(
         src: &[u8],
@@ -431,28 +442,17 @@ impl State {
         dst: &mut [u8],
         dst_width: usize,
         dst_height: usize,
+        x_lookup: &[usize],
     ) {
-        // Pre-compute X and Y lookup tables using integer math (avoid floating point in hot loop)
-        // Uses fixed-point arithmetic with 16 bits of precision
-        let x_scale = ((src_width << 16) / dst_width) as u32;
+        // Process each row - y-scale computed per frame (cheap integer math)
         let y_scale = ((src_height << 16) / dst_height) as u32;
-
-        // Pre-compute source X coordinates for each destination X
-        let x_lookup: Vec<usize> = (0..dst_width)
-            .map(|dst_x| {
-                let src_x = ((dst_x as u32 * x_scale) >> 16) as usize;
-                src_x.min(src_width - 1)
-            })
-            .collect();
-
-        // Process each row
         for dst_y in 0..dst_height {
             let src_y = ((dst_y as u32 * y_scale) >> 16) as usize;
             let src_y = src_y.min(src_height - 1);
             let src_row_offset = src_y * src_width * 3;
             let dst_row_offset = dst_y * dst_width * 4;
 
-            // Process all pixels in this row using iterator
+            // Process all pixels in this row using the cached x_lookup
             for (dst_x, &src_x) in x_lookup.iter().enumerate() {
                 let src_idx = src_row_offset + src_x * 3;
                 let dst_byte = dst_row_offset + dst_x * 4;
@@ -465,6 +465,22 @@ impl State {
                     dst[dst_byte + 3] = 255; // Alpha
                 }
             }
+        }
+    }
+
+    /// Get or create the X lookup table for scaling
+    fn get_x_lookup(&mut self, src_width: usize, dst_width: usize) {
+        let cache_key = (src_width, dst_width);
+        if self.scale_cache_key != Some(cache_key) {
+            // Cache miss - recompute lookup table
+            let x_scale = ((src_width << 16) / dst_width) as u32;
+            self.scale_cache_lookup = (0..dst_width)
+                .map(|dst_x| {
+                    let src_x = ((dst_x as u32 * x_scale) >> 16) as usize;
+                    src_x.min(src_width - 1)
+                })
+                .collect();
+            self.scale_cache_key = Some(cache_key);
         }
     }
 
@@ -489,6 +505,9 @@ impl State {
                         self.pixels = Some(new_pixels);
                         self.actual_window_size = (new_width, new_height);
                         self.current_window_size = WindowSize::Custom;
+                        // Invalidate scale cache on resize
+                        self.scale_cache_key = None;
+                        self.scale_cache_lookup.clear();
                         debug!(
                             "Pixels buffer recreated. actual_window_size = ({}, {})",
                             new_width, new_height
@@ -501,27 +520,127 @@ impl State {
             }
         }
 
-        if let Some(pixels) = &mut self.pixels {
-            if self.camera.is_streaming() {
-                // Use a shorter timeout to prevent freezing
-                match self
-                    .camera
-                    .try_get_frame(std::time::Duration::from_millis(33))
-                {
-                    Ok(Some(frame)) => {
-                        // Store the frame for reuse when no new frame is available
-                        self.last_frame = Some(frame.clone());
+        // Early return if no pixels buffer
+        if self.pixels.is_none() {
+            return;
+        }
 
+        if !self.camera.is_streaming() {
+            // Camera not streaming - clear last frame and render black
+            self.last_frame = None;
+            if let Some(pixels) = &mut self.pixels {
+                let frame_buffer = pixels.frame_mut();
+                for chunk in frame_buffer.chunks_exact_mut(4) {
+                    chunk.copy_from_slice(&[0u8, 0, 0, 255]);
+                }
+                pixels.render().ok();
+            }
+            return;
+        }
+
+        // Adaptive frame rate: skip frame if less than 8ms since last frame
+        let elapsed = self.last_frame_time.elapsed();
+        if elapsed < std::time::Duration::from_millis(8) {
+            // Re-render last frame without polling camera
+            // Extract frame dimensions first to avoid borrow conflicts
+            let frame_dims = self
+                .last_frame
+                .as_ref()
+                .map(|f| (f.width() as usize, f.height() as usize));
+
+            if let Some((frame_width, frame_height)) = frame_dims {
+                let (pixel_width, pixel_height) = self.actual_window_size;
+                let pixel_width = pixel_width as usize;
+                let pixel_height = pixel_height as usize;
+
+                // Update lookup cache if needed
+                self.get_x_lookup(frame_width, pixel_width);
+
+                if let Some(pixels) = &mut self.pixels {
+                    let frame_buffer = pixels.frame_mut();
+                    let raw = self.last_frame.as_ref().unwrap().as_raw();
+                    let x_lookup = &self.scale_cache_lookup;
+
+                    Self::scale_frame(
+                        raw,
+                        frame_width,
+                        frame_height,
+                        frame_buffer,
+                        pixel_width,
+                        pixel_height,
+                        x_lookup,
+                    );
+
+                    if let Err(e) = pixels.render() {
+                        error!("Error rendering last frame: {:?}", e);
+                    }
+                }
+                return;
+            }
+        }
+
+        // Try to get a new frame from camera
+        match self
+            .camera
+            .try_get_frame(std::time::Duration::from_millis(33))
+        {
+            Ok(Some(frame)) => {
+                self.last_frame_time = Instant::now();
+
+                let frame_width = frame.width() as usize;
+                let frame_height = frame.height() as usize;
+
+                let (pixel_width, pixel_height) = self.actual_window_size;
+                let pixel_width = pixel_width as usize;
+                let pixel_height = pixel_height as usize;
+
+                // Update lookup cache if needed
+                self.get_x_lookup(frame_width, pixel_width);
+
+                // Store frame for reuse
+                self.last_frame = Some(frame);
+
+                if let Some(pixels) = &mut self.pixels {
+                    let frame_buffer = pixels.frame_mut();
+                    let raw = self.last_frame.as_ref().unwrap().as_raw();
+                    let x_lookup = &self.scale_cache_lookup;
+
+                    Self::scale_frame(
+                        raw,
+                        frame_width,
+                        frame_height,
+                        frame_buffer,
+                        pixel_width,
+                        pixel_height,
+                        x_lookup,
+                    );
+
+                    if let Err(e) = pixels.render() {
+                        error!("Error rendering pixels: {:?}", e);
+                    }
+                }
+            }
+            Ok(None) => {
+                // No new frame available - reuse the last frame to prevent flickering
+                // Extract frame dimensions first to avoid borrow conflicts
+                let frame_dims = self
+                    .last_frame
+                    .as_ref()
+                    .map(|f| (f.width() as usize, f.height() as usize));
+
+                if let Some((frame_width, frame_height)) = frame_dims {
+                    let (pixel_width, pixel_height) = self.actual_window_size;
+                    let pixel_width = pixel_width as usize;
+                    let pixel_height = pixel_height as usize;
+
+                    // Update lookup cache if needed
+                    self.get_x_lookup(frame_width, pixel_width);
+
+                    if let Some(pixels) = &mut self.pixels {
                         let frame_buffer = pixels.frame_mut();
-                        let frame_width = frame.width() as usize;
-                        let frame_height = frame.height() as usize;
-                        let raw = frame.as_raw();
+                        let raw = self.last_frame.as_ref().unwrap().as_raw();
+                        let x_lookup = &self.scale_cache_lookup;
 
-                        let (pixel_width, pixel_height) = self.actual_window_size;
-                        let pixel_width = pixel_width as usize;
-                        let pixel_height = pixel_height as usize;
-
-                        // Use optimized scaling function
                         Self::scale_frame(
                             raw,
                             frame_width,
@@ -529,65 +648,24 @@ impl State {
                             frame_buffer,
                             pixel_width,
                             pixel_height,
+                            x_lookup,
                         );
 
                         if let Err(e) = pixels.render() {
-                            error!("Error rendering pixels: {:?}", e);
+                            error!("Error rendering last frame: {:?}", e);
                         }
                     }
-                    Ok(None) => {
-                        // No new frame available - reuse the last frame to prevent flickering
-                        if let Some(ref frame) = self.last_frame {
-                            let frame_buffer = pixels.frame_mut();
-                            let frame_width = frame.width() as usize;
-                            let frame_height = frame.height() as usize;
-                            let raw = frame.as_raw();
-
-                            let (pixel_width, pixel_height) = self.actual_window_size;
-                            let pixel_width = pixel_width as usize;
-                            let pixel_height = pixel_height as usize;
-
-                            // Use optimized scaling function
-                            Self::scale_frame(
-                                raw,
-                                frame_width,
-                                frame_height,
-                                frame_buffer,
-                                pixel_width,
-                                pixel_height,
-                            );
-
-                            if let Err(e) = pixels.render() {
-                                error!("Error rendering last frame: {:?}", e);
-                            }
-                        } else {
-                            // No last frame available yet, render black screen only on first frames
-                            let frame_buffer = pixels.frame_mut();
-                            // Optimized clear using fill_bytes
-                            for chunk in frame_buffer.chunks_exact_mut(4) {
-                                chunk[0] = 0;
-                                chunk[1] = 0;
-                                chunk[2] = 0;
-                                chunk[3] = 255;
-                            }
-                            pixels.render().ok();
-                        }
+                } else if let Some(pixels) = &mut self.pixels {
+                    // No last frame available yet, render black screen
+                    let frame_buffer = pixels.frame_mut();
+                    for chunk in frame_buffer.chunks_exact_mut(4) {
+                        chunk.copy_from_slice(&[0u8, 0, 0, 255]);
                     }
-                    Err(e) => {
-                        error!("Error getting frame: {:?}", e);
-                    }
+                    pixels.render().ok();
                 }
-            } else {
-                // Camera not streaming - clear last frame and render black
-                self.last_frame = None;
-                let frame_buffer = pixels.frame_mut();
-                for chunk in frame_buffer.chunks_exact_mut(4) {
-                    chunk[0] = 0;
-                    chunk[1] = 0;
-                    chunk[2] = 0;
-                    chunk[3] = 255;
-                }
-                pixels.render().ok();
+            }
+            Err(e) => {
+                error!("Error getting frame: {:?}", e);
             }
         }
     }
@@ -607,7 +685,7 @@ impl State {
         #[cfg(target_os = "linux")]
         {
             let mut gtk_events_processed = 0;
-            for _ in 0..5 {
+            for _ in 0..2 {
                 if !gtk::events_pending() {
                     break;
                 }

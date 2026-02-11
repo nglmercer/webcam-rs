@@ -4,6 +4,22 @@ version = "0.1.0"
 edition = "2021"
 default-run = "webcam-rs"
 
+[profile.release]
+# Optimize for binary size and performance
+lto = "thin"          # Link-time optimization for smaller, faster binaries
+codegen-units = 1     # Better optimization at cost of compile time
+strip = true          # Strip symbols from binary
+opt-level = 3         # Maximum optimization
+panic = "abort"       # Smaller binary, no unwinding
+
+[profile.dev]
+# Faster dev builds with reasonable performance
+opt-level = 1
+
+[profile.dev.package."*"]
+# Optimize dependencies even in dev mode
+opt-level = 3
+
 [dependencies]
 winit = { version = "0.28", features = ["x11"] }
 nokhwa = { version = "0.10", features = ["input-v4l", "output-threaded"] }

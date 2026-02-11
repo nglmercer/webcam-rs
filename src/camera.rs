@@ -1,5 +1,5 @@
 use anyhow::Result;
-use image::{ImageBuffer, RgbImage};
+use image::RgbImage;
 use log::{debug, error, info, warn};
 use nokhwa::buffer::Buffer;
 use nokhwa::pixel_format::RgbFormat;
@@ -185,20 +185,18 @@ impl CameraManager {
             // Use decode_image to properly convert the frame to RGB format
             match frame.decode_image::<RgbFormat>() {
                 Ok(decoded) => {
-                    let res = frame.resolution();
-                    let width = res.width_x;
-                    let height = res.height_y;
-
-                    // Convert the decoded buffer to RgbImage
-                    // decoded is an ImageBuffer, get the raw bytes
+                    // Convert nokhwa's image 0.25 type to our image 0.24 type
+                    // by extracting raw bytes and dimensions
+                    let (width, height) = (decoded.width(), decoded.height());
                     let raw_bytes: &[u8] = &decoded;
-                    let img_buf: RgbImage =
-                        ImageBuffer::from_raw(width, height, raw_bytes.to_vec())
-                            .unwrap_or_else(|| RgbImage::new(width, height));
 
-                    // Use try_send to avoid blocking if buffer is full
-                    // This helps drop old frames if consumer is slow
-                    let _ = tx.try_send(img_buf);
+                    // Create our RgbImage from raw bytes
+                    if let Some(rgb_image) =
+                        image::ImageBuffer::from_raw(width, height, raw_bytes.to_vec())
+                    {
+                        // Use try_send to avoid blocking if buffer is full
+                        let _ = tx.try_send(rgb_image);
+                    }
                 }
                 Err(e) => {
                     warn!("Error decoding frame from camera: {:?}", e);
