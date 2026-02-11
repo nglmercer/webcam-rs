@@ -1,5 +1,6 @@
 use anyhow::Result;
-use std::sync::{Arc, Mutex};
+use std::cell::RefCell;
+use std::rc::Rc;
 use tray_icon::{
     menu::{
         CheckMenuItem, CheckMenuItemBuilder, Menu, MenuId, MenuItemBuilder, PredefinedMenuItem,
@@ -68,8 +69,9 @@ pub struct TrayManager {
     #[allow(dead_code)]
     borderless: bool,
     /// Shared state for menu items that can be checked/unchecked
+    /// Using Rc<RefCell<>> since CheckMenuItem is not Send + Sync
     #[allow(dead_code)]
-    state: Arc<Mutex<TrayState>>,
+    state: Rc<RefCell<TrayState>>,
 }
 
 impl TrayManager {
@@ -101,7 +103,7 @@ impl TrayManager {
             .with_icon(icon)
             .build()?;
 
-        let state = Arc::new(Mutex::new(state));
+        let state = Rc::new(RefCell::new(state));
 
         Ok(Self {
             _tray_icon: tray_icon,
@@ -297,7 +299,7 @@ impl TrayManager {
     /// Update the always on top state
     #[allow(dead_code)]
     pub fn set_always_on_top(&self, value: bool) {
-        if let Ok(state) = self.state.lock() {
+        if let Ok(state) = self.state.try_borrow() {
             state.always_on_top_item.set_checked(value);
         }
     }
@@ -305,7 +307,7 @@ impl TrayManager {
     /// Update the borderless state
     #[allow(dead_code)]
     pub fn set_borderless(&self, value: bool) {
-        if let Ok(state) = self.state.lock() {
+        if let Ok(state) = self.state.try_borrow() {
             state.borderless_item.set_checked(value);
         }
     }
@@ -313,7 +315,7 @@ impl TrayManager {
     /// Update the selected camera
     #[allow(dead_code)]
     pub fn set_selected_camera(&self, index: usize) {
-        if let Ok(state) = self.state.lock() {
+        if let Ok(state) = self.state.try_borrow() {
             for (i, item) in state.camera_items.iter().enumerate() {
                 item.set_checked(i == index);
             }
@@ -323,7 +325,7 @@ impl TrayManager {
     /// Update the window size selection
     #[allow(dead_code)]
     pub fn set_window_size(&self, size: WindowSize) {
-        if let Ok(state) = self.state.lock() {
+        if let Ok(state) = self.state.try_borrow() {
             state.size_small_item.set_checked(size == WindowSize::Small);
             state
                 .size_medium_item

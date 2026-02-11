@@ -87,6 +87,8 @@ struct State {
     pending_resize: Option<(u32, u32)>,
     /// Store the last valid frame to prevent flickering when no new frame is available
     last_frame: Option<image::RgbImage>,
+    /// Flag to indicate pixels buffer needs resize (debounced)
+    needs_resize: Option<(u32, u32)>,
 }
 
 impl State {
@@ -299,6 +301,7 @@ impl State {
             actual_window_size: (final_width, final_height),
             pending_resize: None,
             last_frame: None,
+            needs_resize: None,
         })
     }
 
@@ -331,22 +334,8 @@ impl State {
             // Set the inner size of the window
             window.set_inner_size(LogicalSize::new(width, height));
 
-            // Recreate pixels buffer with new size
-            if let Some(old_pixels) = self.pixels.take() {
-                drop(old_pixels);
-            }
-
-            let surface_texture = SurfaceTexture::new(width, height, &**window);
-            if let Ok(new_pixels) = Pixels::new(width, height, surface_texture) {
-                self.pixels = Some(new_pixels);
-                self.actual_window_size = (width, height);
-                debug!(
-                    "Pixels buffer recreated in resize_window. actual_window_size = ({}, {})",
-                    width, height
-                );
-            } else {
-                error!("Failed to create new Pixels buffer in resize_window");
-            }
+            // Use needs_resize flag for debounced resize instead of immediate recreation
+            self.needs_resize = Some((width, height));
 
             self.current_window_size = size;
 
@@ -434,6 +423,38 @@ impl State {
     }
 
     fn render_frame(&mut self) {
+        // Process pending resize first (debounced)
+        if let Some((new_width, new_height)) = self.needs_resize.take() {
+            if let Some(window) = &self.window {
+                debug!(
+                    "Processing debounced resize to {}x{}",
+                    new_width, new_height
+                );
+
+                // Recreate the pixels buffer with new size
+                // Note: pixels 0.12 doesn't have resize(), so we need to recreate
+                if let Some(old_pixels) = self.pixels.take() {
+                    drop(old_pixels);
+                }
+
+                let surface_texture = SurfaceTexture::new(new_width, new_height, &**window);
+                match Pixels::new(new_width, new_height, surface_texture) {
+                    Ok(new_pixels) => {
+                        self.pixels = Some(new_pixels);
+                        self.actual_window_size = (new_width, new_height);
+                        self.current_window_size = WindowSize::Custom;
+                        debug!(
+                            "Pixels buffer recreated. actual_window_size = ({}, {})",
+                            new_width, new_height
+                        );
+                    }
+                    Err(e) => {
+                        error!("Failed to create new Pixels buffer: {:?}", e);
+                    }
+                }
+            }
+        }
+
         if let Some(pixels) = &mut self.pixels {
             if self.camera.is_streaming() {
                 // Use a shorter timeout to prevent freezing
@@ -630,7 +651,7 @@ impl State {
                                 // No hardcoded shortcuts - all keyboard shortcuts are handled via hotkeys.rs
                             }
                             WindowEvent::Resized(size) => {
-                                // Handle window resize - update pixels buffer
+                                // Handle window resize - queue resize for debouncing
                                 let width = size.width;
                                 let height = size.height;
                                 debug!("Window resized to: {}x{}", width, height);
@@ -660,29 +681,13 @@ impl State {
                                 }
 
                                 if width > 0 && height > 0 {
-                                    // Recreate pixels buffer with new size
-                                    if let Some(old_pixels) = self.pixels.take() {
-                                        drop(old_pixels);
-                                    }
-
+                                    // Queue resize for debounced processing instead of immediate recreation
+                                    // This prevents issues during live window resizing
+                                    self.needs_resize = Some((width, height));
                                     debug!(
-                                        "Creating new SurfaceTexture with size {}x{}",
+                                        "Queued resize to {}x{} for next render cycle",
                                         width, height
                                     );
-                                    let surface_texture =
-                                        SurfaceTexture::new(width, height, &**window);
-                                    if let Ok(new_pixels) =
-                                        Pixels::new(width, height, surface_texture)
-                                    {
-                                        self.pixels = Some(new_pixels);
-                                        self.actual_window_size = (width, height);
-                                        debug!("Pixels buffer recreated successfully. actual_window_size = ({}, {})", width, height);
-                                        // Also update current_window_size to match the actual size.
-                                        // We use Custom for arbitrary sizes.
-                                        self.current_window_size = WindowSize::Custom;
-                                    } else {
-                                        error!("Failed to create new Pixels buffer");
-                                    }
                                 } else {
                                     warn!("Invalid resize dimensions: {}x{}", width, height);
                                 }
