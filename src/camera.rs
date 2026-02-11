@@ -1,11 +1,11 @@
 use anyhow::Result;
-use nokhwa::CallbackCamera;
-use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
-use nokhwa::pixel_format::RgbFormat;
+use image::{ImageBuffer, RgbImage};
 use nokhwa::buffer::Buffer;
+use nokhwa::pixel_format::RgbFormat;
+use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
+use nokhwa::CallbackCamera;
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
-use image::{RgbImage, ImageBuffer};
 
 #[derive(Debug, Clone)]
 pub struct CameraInfo {
@@ -30,7 +30,7 @@ impl CameraManager {
     #[allow(dead_code)]
     pub fn new() -> Result<Self> {
         let available_cameras = Self::enumerate_cameras()?;
-        
+
         Ok(Self {
             camera: None,
             is_streaming: false,
@@ -44,7 +44,7 @@ impl CameraManager {
 
     pub fn with_settings(frame_rate: u32, resolution: (u32, u32)) -> Result<Self> {
         let available_cameras = Self::enumerate_cameras()?;
-        
+
         Ok(Self {
             camera: None,
             is_streaming: false,
@@ -58,20 +58,17 @@ impl CameraManager {
 
     fn enumerate_cameras() -> Result<Vec<CameraInfo>> {
         let camera_infos = nokhwa::query(nokhwa::utils::ApiBackend::Auto)?;
-        
+
         let mut result = Vec::new();
         for (idx, info) in camera_infos.into_iter().enumerate() {
             let name = info.human_name();
-            result.push(CameraInfo {
-                index: idx,
-                name,
-            });
+            result.push(CameraInfo { index: idx, name });
         }
-        
+
         if result.is_empty() {
             anyhow::bail!("No cameras found");
         }
-        
+
         Ok(result)
     }
 
@@ -109,7 +106,7 @@ impl CameraManager {
                     return Ok(None);
                 }
             };
-            
+
             // Now drain any additional frames that have accumulated, keeping only the latest
             let mut latest_frame = initial_frame;
             loop {
@@ -122,7 +119,7 @@ impl CameraManager {
                     }
                 }
             }
-            
+
             Ok(latest_frame)
         } else {
             Ok(None)
@@ -137,53 +134,46 @@ impl CameraManager {
         }
 
         let camera_index = CameraIndex::Index(index as u32);
-        
+
         // Use AbsoluteHighestFrameRate for best performance
-        let requested = RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
-        
+        let requested =
+            RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
+
         // Use bounded channel with small capacity to prevent frame accumulation
         let (tx, rx) = mpsc::sync_channel(2);
         self.frame_rx = Some(rx);
-        
-        let mut camera = CallbackCamera::new(
-            camera_index,
-            requested,
-            move |frame: Buffer| {
-                // Use decode_image to properly convert the frame to RGB format
-                match frame.decode_image::<RgbFormat>() {
-                    Ok(decoded) => {
-                        let res = frame.resolution();
-                        let width = res.width_x as u32;
-                        let height = res.height_y as u32;
-                        
-                        // Convert the decoded buffer to RgbImage
-                        // decoded is an ImageBuffer, get the raw bytes
-                        let raw_bytes: &[u8] = &decoded;
-                        let img_buf: RgbImage = ImageBuffer::from_raw(
-                            width,
-                            height,
-                            raw_bytes.to_vec(),
-                        ).unwrap_or_else(|| {
-                            RgbImage::new(width, height)
-                        });
-                        
-                        // Use try_send to avoid blocking if buffer is full
-                        // This helps drop old frames if consumer is slow
-                        let _ = tx.try_send(img_buf);
-                    }
-                    Err(e) => {
-                        eprintln!("Error decoding frame: {:?}", e);
-                    }
+
+        let mut camera = CallbackCamera::new(camera_index, requested, move |frame: Buffer| {
+            // Use decode_image to properly convert the frame to RGB format
+            match frame.decode_image::<RgbFormat>() {
+                Ok(decoded) => {
+                    let res = frame.resolution();
+                    let width = res.width_x as u32;
+                    let height = res.height_y as u32;
+
+                    // Convert the decoded buffer to RgbImage
+                    // decoded is an ImageBuffer, get the raw bytes
+                    let raw_bytes: &[u8] = &decoded;
+                    let img_buf: RgbImage =
+                        ImageBuffer::from_raw(width, height, raw_bytes.to_vec())
+                            .unwrap_or_else(|| RgbImage::new(width, height));
+
+                    // Use try_send to avoid blocking if buffer is full
+                    // This helps drop old frames if consumer is slow
+                    let _ = tx.try_send(img_buf);
                 }
-            },
-        )?;
-        
+                Err(e) => {
+                    eprintln!("Error decoding frame: {:?}", e);
+                }
+            }
+        })?;
+
         camera.open_stream()?;
-        
+
         self.camera = Some(camera);
         self.current_index = index;
         self.is_streaming = true;
-        
+
         Ok(())
     }
 

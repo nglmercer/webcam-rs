@@ -42,25 +42,23 @@ impl HotkeyManager {
             let mut down_pressed = false;
             let mut left_pressed = false;
             let mut right_pressed = false;
-            
+
             if let Err(error) = listen(move |event| {
                 if !running_clone.load(Ordering::SeqCst) {
                     return;
                 }
 
                 match event.event_type {
-                    EventType::KeyPress(key) => {
-                        match key {
-                            Key::F9 => f9_pressed = true,
-                            Key::ControlLeft | Key::ControlRight => ctrl_pressed = true,
-                            Key::Alt | Key::AltGr => alt_pressed = true,
-                            Key::UpArrow => up_pressed = true,
-                            Key::DownArrow => down_pressed = true,
-                            Key::LeftArrow => left_pressed = true,
-                            Key::RightArrow => right_pressed = true,
-                            _ => {}
-                        }
-                    }
+                    EventType::KeyPress(key) => match key {
+                        Key::F9 => f9_pressed = true,
+                        Key::ControlLeft | Key::ControlRight => ctrl_pressed = true,
+                        Key::Alt | Key::AltGr => alt_pressed = true,
+                        Key::UpArrow => up_pressed = true,
+                        Key::DownArrow => down_pressed = true,
+                        Key::LeftArrow => left_pressed = true,
+                        Key::RightArrow => right_pressed = true,
+                        _ => {}
+                    },
                     EventType::KeyRelease(key) => {
                         match key {
                             Key::F9 => {
