@@ -1,31 +1,47 @@
-use winit::window::Window;
+use winit::window::{Window, WindowLevel};
 
 #[cfg(target_os = "windows")]
 pub mod windows {
     use super::Window;
-    use winit::platform::windows::WindowExtWindows;
+    use super::WindowLevel;
 
     pub fn set_always_on_top(window: &Window, enabled: bool) {
-        window.set_always_on_top(enabled);
+        let level = if enabled {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        };
+        window.set_window_level(level);
     }
 }
 
 #[cfg(target_os = "linux")]
 pub mod linux {
     use super::Window;
+    use super::WindowLevel;
 
-    pub fn set_always_on_top(_window: &Window, _enabled: bool) {
-        // Linux always-on-top would need additional tooling
-        // For now, we leave this as a placeholder
+    pub fn set_always_on_top(window: &Window, enabled: bool) {
+        let level = if enabled {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        };
+        window.set_window_level(level);
     }
 }
 
 #[cfg(target_os = "macos")]
 pub mod macos {
     use super::Window;
+    use super::WindowLevel;
 
-    pub fn set_always_on_top(_window: &Window, _enabled: bool) {
-        // macOS implementation would go here
+    pub fn set_always_on_top(window: &Window, enabled: bool) {
+        let level = if enabled {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        };
+        window.set_window_level(level);
     }
 }
 

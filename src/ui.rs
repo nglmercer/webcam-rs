@@ -1,4 +1,5 @@
 use anyhow::Result;
+use log::{debug, error, warn};
 use pixels::{Pixels, SurfaceTexture};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -196,7 +197,7 @@ impl State {
 
         // Start the camera
         if let Err(e) = camera.start(0) {
-            eprintln!("Warning: Failed to start camera: {:?}", e);
+            warn!("Failed to start camera: {:?}", e);
         }
 
         // Set initial visibility based on config
@@ -228,6 +229,11 @@ impl State {
             if size == WindowSize::Fullscreen {
                 window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                 self.current_window_size = size;
+                // Update config
+                self.config.config_mut().window_size = size;
+                if let Err(e) = self.config.save() {
+                    error!("Failed to save config: {}", e);
+                }
                 return;
             }
 
@@ -236,6 +242,7 @@ impl State {
 
             let (width, height) = size.dimensions();
 
+            // Set the inner size of the window
             window.set_inner_size(LogicalSize::new(width, height));
 
             // Recreate pixels buffer with new size
@@ -251,10 +258,13 @@ impl State {
 
             self.current_window_size = size;
 
+            // Request redraw to ensure the new size is applied
+            window.request_redraw();
+
             // Update config
             self.config.config_mut().window_size = size;
             if let Err(e) = self.config.save() {
-                eprintln!("Failed to save config: {}", e);
+                error!("Failed to save config: {}", e);
             }
         }
     }
@@ -366,7 +376,7 @@ impl State {
                         }
 
                         if let Err(e) = pixels.render() {
-                            eprintln!("Error rendering pixels: {:?}", e);
+                            error!("Error rendering pixels: {:?}", e);
                         }
                     }
                     Ok(None) => {
@@ -381,7 +391,7 @@ impl State {
                         pixels.render().ok();
                     }
                     Err(e) => {
-                        eprintln!("Error getting frame: {:?}", e);
+                        error!("Error getting frame: {:?}", e);
                     }
                 }
             } else {
@@ -516,7 +526,7 @@ impl State {
                 // Update config
                 self.config.config_mut().always_on_top = enabled;
                 if let Err(e) = self.config.save() {
-                    eprintln!("Failed to save config: {}", e);
+                    error!("Failed to save config: {}", e);
                 }
             }
             AppEvent::SetBorderless(enabled) => {

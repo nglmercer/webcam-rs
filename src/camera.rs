@@ -1,5 +1,6 @@
 use anyhow::Result;
 use image::{ImageBuffer, RgbImage};
+use log::{error, warn};
 use nokhwa::buffer::Buffer;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
@@ -163,7 +164,7 @@ impl CameraManager {
                     let _ = tx.try_send(img_buf);
                 }
                 Err(e) => {
-                    eprintln!("Error decoding frame: {:?}", e);
+                    warn!("Error decoding frame: {:?}", e);
                 }
             }
         })?;

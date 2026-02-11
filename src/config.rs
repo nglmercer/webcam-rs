@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use log::info;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -142,23 +143,20 @@ impl ConfigManager {
         // Try loading from current directory first (for development)
         let local_config_path = PathBuf::from("config.toml");
         let (config_path, config) = if local_config_path.exists() {
-            println!("Loading config from: {:?}", local_config_path);
+            info!("Loading config from: {:?}", local_config_path);
             match Self::load_config(&local_config_path) {
                 Ok(cfg) => (local_config_path, cfg),
                 Err(e) => {
-                    eprintln!(
-                        "Warning: Failed to load local config: {}, using defaults",
-                        e
-                    );
+                    log::warn!("Failed to load local config: {}, using defaults", e);
                     (local_config_path, Config::default())
                 }
             }
         } else {
             // Fall back to user config directory
             let config_path = Self::get_config_path();
-            println!("Loading config from: {:?}", config_path);
+            info!("Loading config from: {:?}", config_path);
             let config = Self::load_config(&config_path).unwrap_or_else(|e| {
-                eprintln!("Warning: Failed to load config: {}, using defaults", e);
+                log::warn!("Failed to load config: {}, using defaults", e);
                 Config::default()
             });
             (config_path, config)
@@ -202,6 +200,7 @@ impl ConfigManager {
         let toml_content =
             toml::to_string_pretty(&self.config).context("Failed to serialize config")?;
         fs::write(&self.config_path, &toml_content).context("Failed to write config file")?;
+        log::debug!("Config saved successfully");
         Ok(())
     }
 

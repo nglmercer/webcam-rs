@@ -1,4 +1,5 @@
 use anyhow::Result;
+use log::error;
 use rdev::{listen, EventType, Key};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -127,7 +128,7 @@ impl HotkeyManager {
                     _ => {}
                 }
             }) {
-                eprintln!("Hotkey listener error: {:?}", error);
+                error!("Hotkey listener error: {:?}", error);
             }
         });
 
