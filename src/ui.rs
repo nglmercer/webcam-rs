@@ -812,6 +812,9 @@ impl State {
                 if let Some(window) = &self.window {
                     window.set_visible(false);
                 }
+                // Liberar buffers de imagen para ahorrar memoria cuando la ventana está oculta
+                self.last_frame = None;
+                // El buffer de pixels se mantiene para reaparecer rápidamente
             }
             AppEvent::ToggleCamera => {
                 debug!("AppEvent::ToggleCamera received");

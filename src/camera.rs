@@ -177,9 +177,9 @@ impl CameraManager {
         debug!("Requested format: {:?}", requested);
 
         // Use bounded channel with small capacity to prevent frame accumulation
-        let (tx, rx) = mpsc::sync_channel(2);
+        let (tx, rx) = mpsc::sync_channel(1);
         self.frame_rx = Some(rx);
-        debug!("Created frame channel with capacity 2");
+        debug!("Created frame channel with capacity 1");
 
         let mut camera = CallbackCamera::new(camera_index, requested, move |frame: Buffer| {
             // Use decode_image to properly convert the frame to RGB format
