@@ -8,23 +8,29 @@ use log::LevelFilter;
 /// - Colors for different log levels (in debug mode)
 /// - Configurable via RUST_LOG environment variable
 /// - In release mode, defaults to Warn level to catch issues in production
+/// - Filters noisy dependencies (wgpu, pixels) to reduce log spam
 pub fn init() {
-    // Always use env_logger, even in release
-    // Users can control verbosity with RUST_LOG env var
-    // Default: info in debug, warn in release
-    let default_filter = if cfg!(debug_assertions) {
-        LevelFilter::Debug
-    } else {
-        LevelFilter::Warn
-    };
+    let mut builder = env_logger::Builder::new();
 
-    env_logger::Builder::new()
-        .filter_level(default_filter)
+    if cfg!(debug_assertions) {
+        // En modo debug: permitir Debug para nuestra aplicación
+        // pero filtrar wgpu, pixels y otras dependencias ruidosas
+        builder
+            .filter_module("wgpu", LevelFilter::Warn)
+            .filter_module("wgpu_core", LevelFilter::Warn)
+            .filter_module("pixels", LevelFilter::Warn)
+            .filter_level(LevelFilter::Debug);
+    } else {
+        // En release: solo Warnings y Errors
+        builder.filter_level(LevelFilter::Warn);
+    }
+
+    builder
         .format_timestamp_millis()
         .format_level(true)
         .format_target(true)
         .parse_default_env()
         .init();
 
-    log::info!("Logger initialized in debug mode");
+    log::info!("Logger initialized (debug mode with filtered dependencies)");
 }

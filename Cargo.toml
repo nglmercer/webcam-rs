@@ -9,6 +9,7 @@ winit = { version = "0.28", features = ["wayland"] }
 nokhwa = { version = "0.10", features = ["input-v4l", "output-threaded"] }
 rdev = "0.5"
 tray-icon = "0.12"
+crossbeam-channel = "0.5"
 anyhow = "1.0"
 pixels = "0.12"
 bytemuck = "1.14"

@@ -195,44 +195,9 @@ impl HotkeyManager {
                 "Hotkey listener started, watching for {} hotkey combinations",
                 hotkeys.len()
             );
-        .collect();
-
-        // Parse each hotkey from config
-        for (action_name, key_string) in &hotkey_config {
-            if let Some(action) = action_map.get(action_name.as_str()) {
-                if let Some(hotkey) = Hotkey::parse(key_string) {
-                    info!("Registered hotkey: {} -> {:?} (key={:?}, ctrl={}, alt={}, shift={}, super={})", 
-                          action_name, action, hotkey.key, hotkey.ctrl, hotkey.alt, hotkey.shift, hotkey.super_key);
-                    hotkeys.insert(hotkey, *action);
-                } else {
-                    warn!("Failed to parse hotkey for {}: {}", action_name, key_string);
-                }
-            }
-        }
-
-        // No fallback defaults - only use hotkeys from config
-        // If no hotkeys are configured, the hotkeys hashmap will remain empty
-        // and no global hotkeys will be active
-
-        let handle = thread::spawn(move || {
-            // Track modifier key states
-            let mut ctrl_pressed = false;
-            let mut alt_pressed = false;
-            let mut shift_pressed = false;
-            let mut super_pressed = false;
-
-            // Track which hotkeys have already been triggered (to avoid repeat while holding)
-            let mut triggered_keys: HashMap<Key, bool> = HashMap::new();
-
-            info!(
-                "Hotkey listener started, watching for {} hotkey combinations",
-                hotkeys.len()
-            );
-            debug!("Registered hotkeys: {:?}", hotkeys);
 
             if let Err(error) = listen(move |event| {
                 if !running_clone.load(Ordering::SeqCst) {
-                    debug!("Hotkey listener: running flag is false, exiting");
                     return;
                 }
 
@@ -240,32 +205,15 @@ impl HotkeyManager {
                     EventType::KeyPress(key) => {
                         // Update modifier states
                         match key {
-                            Key::ControlLeft | Key::ControlRight => {
-                                debug!("Modifier pressed: Ctrl");
-                                ctrl_pressed = true;
-                                return;
-                            }
-                            Key::Alt | Key::AltGr => {
-                                debug!("Modifier pressed: Alt");
-                                alt_pressed = true;
-                                return;
-                            }
-                            Key::ShiftLeft | Key::ShiftRight => {
-                                debug!("Modifier pressed: Shift");
-                                shift_pressed = true;
-                                return;
-                            }
-                            Key::MetaLeft | Key::MetaRight => {
-                                debug!("Modifier pressed: Super/Meta");
-                                super_pressed = true;
-                                return;
-                            }
+                            Key::ControlLeft | Key::ControlRight => ctrl_pressed = true,
+                            Key::Alt | Key::AltGr => alt_pressed = true,
+                            Key::ShiftLeft | Key::ShiftRight => shift_pressed = true,
+                            Key::MetaLeft | Key::MetaRight => super_pressed = true,
                             _ => {}
                         }
 
                         // Check if this key is already being held (avoid repeat triggers)
                         if triggered_keys.contains_key(&key) {
-                            debug!("Key {:?} already triggered, ignoring repeat", key);
                             return;
                         }
 
@@ -278,43 +226,20 @@ impl HotkeyManager {
                             super_key: super_pressed,
                         };
 
-                        debug!(
-                            "Checking hotkey: {:?} (ctrl={}, alt={}, shift={}, super={})",
-                            hotkey.key, ctrl_pressed, alt_pressed, shift_pressed, super_pressed
-                        );
-
                         if let Some(action) = hotkeys.get(&hotkey) {
-                            info!("Hotkey triggered: {:?} -> {:?}", hotkey, action);
                             callback(*action);
                             triggered_keys.insert(key, true);
-                        } else {
-                            debug!("No hotkey registered for: {:?}", hotkey);
                         }
                     }
                     EventType::KeyRelease(key) => {
                         // Update modifier states
                         match key {
-                            Key::ControlLeft | Key::ControlRight => {
-                                debug!("Modifier released: Ctrl");
-                                ctrl_pressed = false;
-                            }
-                            Key::Alt | Key::AltGr => {
-                                debug!("Modifier released: Alt");
-                                alt_pressed = false;
-                            }
-                            Key::ShiftLeft | Key::ShiftRight => {
-                                debug!("Modifier released: Shift");
-                                shift_pressed = false;
-                            }
-                            Key::MetaLeft | Key::MetaRight => {
-                                debug!("Modifier released: Super/Meta");
-                                super_pressed = false;
-                            }
+                            Key::ControlLeft | Key::ControlRight => ctrl_pressed = false,
+                            Key::Alt | Key::AltGr => alt_pressed = false,
+                            Key::ShiftLeft | Key::ShiftRight => shift_pressed = false,
+                            Key::MetaLeft | Key::MetaRight => super_pressed = false,
                             _ => {
-                                // Clear the triggered state when key is released
-                                if triggered_keys.remove(&key).is_some() {
-                                    debug!("Key released: {:?}", key);
-                                }
+                                triggered_keys.remove(&key);
                             }
                         }
                     }

@@ -503,20 +503,38 @@ impl State {
         // Process GTK events on Linux (must be on main thread, non-blocking)
         #[cfg(target_os = "linux")]
         {
+            let mut gtk_events_processed = 0;
             for _ in 0..5 {
                 if !gtk::events_pending() {
                     break;
                 }
                 // Use main_iteration_do(false) for non-blocking iteration
                 gtk::main_iteration_do(false);
+                gtk_events_processed += 1;
+            }
+            if gtk_events_processed > 0 {
+                debug!("Processed {} GTK events", gtk_events_processed);
             }
         }
 
         // Poll for tray menu events (non-blocking)
         if let Some(tray) = &self.tray {
-            while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-                if let Some(tray_event) = tray.handle_menu_event(event.id.0.as_str()) {
-                    tray.trigger_callback(tray_event);
+            let receiver = tray_icon::menu::MenuEvent::receiver();
+            match receiver.try_recv() {
+                Ok(event) => {
+                    debug!("Tray menu event received: id={}", event.id.0);
+                    if let Some(tray_event) = tray.handle_menu_event(event.id.0.as_str()) {
+                        debug!("Tray event mapped to: {:?}", tray_event);
+                        tray.trigger_callback(tray_event);
+                    } else {
+                        warn!("Unknown tray menu event id: {}", event.id.0);
+                    }
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {
+                    // No events available, this is normal
+                }
+                Err(e) => {
+                    warn!("Error receiving tray menu event: {:?}", e);
                 }
             }
         }
