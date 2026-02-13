@@ -80,6 +80,10 @@ pub struct Config {
     pub custom_window_width: u32,
     #[serde(default = "default_custom_height")]
     pub custom_window_height: u32,
+    #[serde(default)]
+    pub window_x: Option<i32>,
+    #[serde(default)]
+    pub window_y: Option<i32>,
 }
 
 fn default_is_streaming() -> bool {

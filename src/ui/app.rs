@@ -237,6 +237,11 @@ impl Application {
                 self.state.always_on_top.store(enabled, Ordering::SeqCst);
                 self.window_manager.set_always_on_top(&mut self.window, enabled);
                 
+                // Update tray menu checkbox
+                if let Some(tray) = &self.state.tray {
+                    tray.set_always_on_top(enabled);
+                }
+                
                 self.state.config.config_mut().always_on_top = enabled;
                 let _ = self.state.config.save();
             }
@@ -244,12 +249,23 @@ impl Application {
                  // Runtime switching of borderless is tricky in minifb (requires recreation usually).
                  // But we can update state.
                  self.state.borderless.store(enabled, Ordering::SeqCst);
+                 
+                 // Update tray menu checkbox
+                 if let Some(tray) = &self.state.tray {
+                     tray.set_borderless(enabled);
+                 }
+                 
                  // Note: Does not apply immediately without window recreation in most minifb backends
                  warn!("SetBorderless not effective immediately in this simplified backend");
             }
             AppEvent::SelectCamera(index) => {
                 if index < self.state.available_cameras.len() {
                     let _ = self.state.camera.set_camera(index);
+                    
+                    // Update tray menu checkbox
+                    if let Some(tray) = &self.state.tray {
+                        tray.set_selected_camera(index);
+                    }
                 }
             }
             AppEvent::MoveWindowTop | AppEvent::MoveWindowBottom | 
@@ -272,6 +288,11 @@ impl Application {
             AppEvent::SetWindowSize(size) => {
                 self.state.current_window_size = size;
                 self.window_manager.set_size(&self.window, size);
+
+                // Update tray menu checkbox
+                if let Some(tray) = &self.state.tray {
+                    tray.set_window_size(size);
+                }
 
                 // Update config and save
                 self.state.config.config_mut().window_size = size;

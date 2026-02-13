@@ -312,7 +312,7 @@ impl TrayManager {
         }
     }
 
-    /// Update the selected camera
+    /// Update the selected camera (radio-style: check selected, uncheck others)
     #[allow(dead_code)]
     pub fn set_selected_camera(&self, index: usize) {
         if let Ok(state) = self.state.try_borrow() {
@@ -322,7 +322,7 @@ impl TrayManager {
         }
     }
 
-    /// Update the window size selection
+    /// Update the window size selection (radio-style: check selected, uncheck others)
     #[allow(dead_code)]
     pub fn set_window_size(&self, size: WindowSize) {
         if let Ok(state) = self.state.try_borrow() {
@@ -343,17 +343,73 @@ impl TrayManager {
             ID_SHOW => Some(TrayEvent::Show),
             ID_HIDE => Some(TrayEvent::Hide),
             ID_TOGGLE_CAMERA => Some(TrayEvent::ToggleCamera),
-            ID_ALWAYS_ON_TOP => Some(TrayEvent::ToggleAlwaysOnTop),
-            ID_BORDERLESS => Some(TrayEvent::ToggleBorderless),
-            ID_SIZE_SMALL => Some(TrayEvent::SetWindowSize(WindowSize::Small)),
-            ID_SIZE_MEDIUM => Some(TrayEvent::SetWindowSize(WindowSize::Medium)),
-            ID_SIZE_LARGE => Some(TrayEvent::SetWindowSize(WindowSize::Large)),
-            ID_SIZE_FULLSCREEN => Some(TrayEvent::SetWindowSize(WindowSize::Fullscreen)),
+            ID_ALWAYS_ON_TOP => {
+                // Toggle the checkbox state
+                if let Ok(state) = self.state.try_borrow() {
+                    let current = state.always_on_top_item.is_checked();
+                    state.always_on_top_item.set_checked(!current);
+                }
+                Some(TrayEvent::ToggleAlwaysOnTop)
+            }
+            ID_BORDERLESS => {
+                // Toggle the checkbox state
+                if let Ok(state) = self.state.try_borrow() {
+                    let current = state.borderless_item.is_checked();
+                    state.borderless_item.set_checked(!current);
+                }
+                Some(TrayEvent::ToggleBorderless)
+            }
+            ID_SIZE_SMALL => {
+                // Radio-like behavior: uncheck others, check this one
+                if let Ok(state) = self.state.try_borrow() {
+                    state.size_small_item.set_checked(true);
+                    state.size_medium_item.set_checked(false);
+                    state.size_large_item.set_checked(false);
+                    state.size_fullscreen_item.set_checked(false);
+                }
+                Some(TrayEvent::SetWindowSize(WindowSize::Small))
+            }
+            ID_SIZE_MEDIUM => {
+                // Radio-like behavior: uncheck others, check this one
+                if let Ok(state) = self.state.try_borrow() {
+                    state.size_small_item.set_checked(false);
+                    state.size_medium_item.set_checked(true);
+                    state.size_large_item.set_checked(false);
+                    state.size_fullscreen_item.set_checked(false);
+                }
+                Some(TrayEvent::SetWindowSize(WindowSize::Medium))
+            }
+            ID_SIZE_LARGE => {
+                // Radio-like behavior: uncheck others, check this one
+                if let Ok(state) = self.state.try_borrow() {
+                    state.size_small_item.set_checked(false);
+                    state.size_medium_item.set_checked(false);
+                    state.size_large_item.set_checked(true);
+                    state.size_fullscreen_item.set_checked(false);
+                }
+                Some(TrayEvent::SetWindowSize(WindowSize::Large))
+            }
+            ID_SIZE_FULLSCREEN => {
+                // Radio-like behavior: uncheck others, check this one
+                if let Ok(state) = self.state.try_borrow() {
+                    state.size_small_item.set_checked(false);
+                    state.size_medium_item.set_checked(false);
+                    state.size_large_item.set_checked(false);
+                    state.size_fullscreen_item.set_checked(true);
+                }
+                Some(TrayEvent::SetWindowSize(WindowSize::Fullscreen))
+            }
             ID_QUIT => Some(TrayEvent::Quit),
             _ => {
                 if id.starts_with("camera_") {
                     if let Ok(index) = id.trim_start_matches("camera_").parse::<usize>() {
                         if index < self.camera_names.len() {
+                            // Radio-like behavior: uncheck all cameras, check selected one
+                            if let Ok(state) = self.state.try_borrow() {
+                                for (i, item) in state.camera_items.iter().enumerate() {
+                                    item.set_checked(i == index);
+                                }
+                            }
                             return Some(TrayEvent::SelectCamera(index));
                         }
                     }

@@ -67,24 +67,31 @@ impl State {
 
         // Tray Setup
         let sender_clone = event_sender.clone();
-        let always_on_top_value = always_on_top.load(Ordering::SeqCst);
-        let borderless_value = borderless.load(Ordering::SeqCst);
+        let always_on_top_clone = always_on_top.clone();
+        let borderless_clone = borderless.clone();
         let current_index = camera.current_camera_index();
         let is_streaming = camera.is_streaming();
 
         let event_callback = Box::new(move |tray_event: TrayEvent| {
+            // Use current atomic values instead of captured values
+            let current_always_on_top = always_on_top_clone.load(Ordering::SeqCst);
+            let current_borderless = borderless_clone.load(Ordering::SeqCst);
+            
             let event = match tray_event {
                 TrayEvent::Show => AppEvent::ShowWindow,
                 TrayEvent::Hide => AppEvent::HideWindow,
                 TrayEvent::ToggleCamera => AppEvent::ToggleCamera,
-                TrayEvent::ToggleAlwaysOnTop => AppEvent::SetAlwaysOnTop(!always_on_top_value),
-                TrayEvent::ToggleBorderless => AppEvent::SetBorderless(!borderless_value),
+                TrayEvent::ToggleAlwaysOnTop => AppEvent::SetAlwaysOnTop(!current_always_on_top),
+                TrayEvent::ToggleBorderless => AppEvent::SetBorderless(!current_borderless),
                 TrayEvent::SelectCamera(index) => AppEvent::SelectCamera(index),
                 TrayEvent::SetWindowSize(size) => AppEvent::SetWindowSize(size),
                 TrayEvent::Quit => AppEvent::Quit,
             };
             let _ = sender_clone.send(event);
         });
+
+        let always_on_top_value = always_on_top.load(Ordering::SeqCst);
+        let borderless_value = borderless.load(Ordering::SeqCst);
 
         let tray = TrayManager::new(
             &available_cameras,
