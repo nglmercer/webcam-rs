@@ -27,6 +27,8 @@ pub struct Application {
     /// Number of frames to skip before saving window size changes
     /// This prevents overwriting saved config during window initialization
     init_frame_count: u32,
+    /// Track whether initialization is complete (after first save)
+    init_complete: bool,
 }
 
 impl Application {
@@ -36,10 +38,11 @@ impl Application {
 
         // Initialize window with current configuration
         let (width, height) = state.actual_window_size;
+        info!("Creating window with size: {}x{}", width, height);
         
         let mut window_options = WindowOptions::default();
         window_options.resize = true;
-        window_options.scale = Scale::FitScreen;
+        window_options.scale = Scale::X1; // Use 1:1 scaling to prevent DPI scaling issues
         window_options.scale_mode = ScaleMode::Stretch; // Matches previous behavior
         window_options.borderless = state.borderless.load(Ordering::SeqCst);
         window_options.topmost = state.always_on_top.load(Ordering::SeqCst);
@@ -63,19 +66,9 @@ impl Application {
             window_manager.set_position_coords(&window, x, y);
         }
 
-        // Restore window size from config if available
-        let saved_window_size = state.config.config().window_size;
-        match saved_window_size {
-            crate::config::WindowSize::Custom => {
-                // For Custom size, use the actual saved dimensions
-                let w = state.config.config().custom_window_width;
-                let h = state.config.config().custom_window_height;
-                window_manager.set_size_pixels(&window, w, h);
-            }
-            _ => {
-                window_manager.set_size(&window, saved_window_size);
-            }
-        }
+        // Note: Window size is already set during window creation from state.actual_window_size
+        // which correctly reads from config (including custom_window_width/height for Custom size)
+        // No need to call set_size here as it may interfere with the window manager
 
         Ok(Self {
             window,
@@ -85,6 +78,7 @@ impl Application {
             last_successful_frame_time: Instant::now(),
             last_recovery_attempt: None,
             init_frame_count: 0,
+            init_complete: false,
         })
     }
 
@@ -132,13 +126,30 @@ impl Application {
             const INIT_FRAMES_TO_SKIP: u32 = 30; // ~0.5 seconds at 60fps
             if self.init_frame_count < INIT_FRAMES_TO_SKIP {
                 self.init_frame_count += 1;
-                // Update actual_window_size without saving to config
+                // Update actual_window_size for rendering, but don't save to config
                 let (new_w, new_h) = self.window.get_size();
+                if (new_w, new_h) != self.state.actual_window_size {
+                    log::debug!("Window size changed during init: {}x{} -> {}x{}, not saving", 
+                        self.state.actual_window_size.0, self.state.actual_window_size.1, new_w, new_h);
+                    self.state.actual_window_size = (new_w, new_h);
+                }
+            } else if !self.init_complete {
+                // Initialization just completed - save the actual window size to config
+                // This ensures the config reflects the final window size after auto-resize during init
+                let (new_w, new_h) = self.window.get_size();
+                log::info!("Initialization complete, saving window size {}x{} to config", new_w, new_h);
                 self.state.actual_window_size = (new_w, new_h);
+                self.state.config.config_mut().custom_window_width = new_w as u32;
+                self.state.config.config_mut().custom_window_height = new_h as u32;
+                self.state.config.config_mut().window_size = crate::config::WindowSize::Custom;
+                let _ = self.state.config.save();
+                self.init_complete = true;
             } else {
                 // Handle window resize from minifb (only after initialization)
                 let (new_w, new_h) = self.window.get_size();
                 if (new_w, new_h) != self.state.actual_window_size {
+                     log::info!("Window resized by user: {}x{} -> {}x{}", 
+                         self.state.actual_window_size.0, self.state.actual_window_size.1, new_w, new_h);
                      self.state.actual_window_size = (new_w, new_h);
                      // Save custom window size on resize
                      self.state.config.config_mut().custom_window_width = new_w as u32;

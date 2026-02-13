@@ -57,10 +57,19 @@ impl State {
 
         let current_window_size = config.window_size;
         let (window_width, window_height) = match current_window_size {
-            WindowSize::Custom => (config.custom_window_width as usize, config.custom_window_height as usize),
-            WindowSize::Fullscreen => (640, 480), // Will be overridden or ignored in favor of whatever OS gives
+            WindowSize::Custom => {
+                let w = config.custom_window_width as usize;
+                let h = config.custom_window_height as usize;
+                info!("Using Custom window size: {}x{}", w, h);
+                (w, h)
+            }
+            WindowSize::Fullscreen => {
+                info!("Using Fullscreen window size");
+                (640, 480) // Will be overridden or ignored in favor of whatever OS gives
+            }
             _ => {
                let (w, h) = current_window_size.dimensions();
+               info!("Using {:?} window size: {}x{}", current_window_size, w, h);
                (w as usize, h as usize)
             }
         };
