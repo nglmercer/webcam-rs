@@ -11,6 +11,7 @@ use x11::xlib::{
 };
 
 use crate::ui::events::WindowPosition;
+use crate::config::WindowSize;
 
 pub struct WindowManager {
     last_position: Option<(isize, isize)>,
@@ -47,11 +48,29 @@ impl WindowManager {
         None
     }
 
+    // ─── Helpers: X11 display + window handle ────────────────────────
+
+    /// Open an X11 display connection and get the xlib Window handle.
+    /// Returns None (with error logged) if either fails.
+    #[cfg(target_os = "linux")]
+    unsafe fn x11_open(window: &Window) -> Option<(*mut xlib::Display, xlib::Window)> {
+        let display = XOpenDisplay(ptr::null());
+        if display.is_null() {
+            error!("Failed to open X display");
+            return None;
+        }
+
+        let xwindow = window.get_window_handle() as xlib::Window;
+        if xwindow == 0 {
+            error!("Got null window handle from minifb");
+            XCloseDisplay(display);
+            return None;
+        }
+
+        Some((display, xwindow))
+    }
+
     // ─── set_position ────────────────────────────────────────────────
-    // On Wayland+XWayland (e.g. KDE Plasma), direct XMoveWindow calls
-    // are often ignored by the compositor. We use _NET_MOVERESIZE_WINDOW
-    // client message which requests the WM to move the window on our
-    // behalf, plus a direct XMoveWindow as fallback.
 
     pub fn set_position(&mut self, window: &mut Window, position: WindowPosition) {
         let (screen_w, screen_h) = match Self::get_screen_size() {
@@ -85,49 +104,23 @@ impl WindowManager {
         self.last_position = Some((x as isize, y as isize));
     }
 
-    /// Move window using X11 — tries multiple approaches for maximum compatibility:
-    /// 1. _NET_MOVERESIZE_WINDOW client message (asks WM politely — works on KWin/KDE Wayland)
-    /// 2. Direct XMoveWindow (works on plain X11/i3/etc)
-    /// 3. ConfigureRequest event (another WM-friendly approach)
+    /// Move window via _NET_MOVERESIZE_WINDOW + XMoveWindow fallback.
     #[cfg(target_os = "linux")]
     fn x11_move_window(window: &Window, x: i32, y: i32) {
         unsafe {
-            let display = XOpenDisplay(ptr::null());
-            if display.is_null() {
-                error!("Failed to open X display for move");
-                return;
-            }
-
-            let xwindow = window.get_window_handle() as xlib::Window;
-            if xwindow == 0 {
-                error!("Got null window handle from minifb");
-                XCloseDisplay(display);
-                return;
-            }
+            let (display, xwindow) = match Self::x11_open(window) {
+                Some(v) => v,
+                None => return,
+            };
 
             let screen = XDefaultScreen(display);
             let root = XRootWindow(display, screen);
 
-            // Approach 1: _NET_MOVERESIZE_WINDOW client message
-            // This is the EWMH way to ask the window manager to move/resize a window.
-            // KWin on Wayland respects this even for XWayland windows.
-            //
-            // data.l[0] = gravity_and_flags
-            //   bits 8-11: source indication (2 = pager/direct user action)
-            //   bit 8: x set, bit 9: y set, bit 10: width set, bit 11: height set
-            //   bits 0-7: gravity (0 = use window gravity)
-            // data.l[1] = x
-            // data.l[2] = y
-            // data.l[3] = width (unused)
-            // data.l[4] = height (unused)
             let atom_name = CString::new("_NET_MOVERESIZE_WINDOW").unwrap();
             let net_moveresize = XInternAtom(display, atom_name.as_ptr(), 0);
 
             if net_moveresize != 0 {
-                // Flags: gravity=StaticGravity(10), source=2(pager), x_set, y_set
-                // Bits: source indication in bits 12-13 (value 2 = "pager" / direct action)
-                // bit 8 = x present, bit 9 = y present
-                // gravity in bits 0-7 = 10 (StaticGravity)
+                // source=2(pager), x_set(bit 8), y_set(bit 9), gravity=StaticGravity(10)
                 let flags: i64 = (2 << 12) | (1 << 8) | (1 << 9) | 10;
 
                 let mut event: xlib::XEvent = std::mem::zeroed();
@@ -139,8 +132,8 @@ impl WindowManager {
                 msg.data.set_long(0, flags);
                 msg.data.set_long(1, x as i64);
                 msg.data.set_long(2, y as i64);
-                msg.data.set_long(3, 0); // width (not changed)
-                msg.data.set_long(4, 0); // height (not changed)
+                msg.data.set_long(3, 0);
+                msg.data.set_long(4, 0);
                 event.client_message = msg;
 
                 let mask = (xlib::SubstructureRedirectMask | xlib::SubstructureNotifyMask) as i64;
@@ -153,10 +146,83 @@ impl WindowManager {
                 }
             }
 
-            // Approach 2: Direct XMoveWindow as fallback
-            // Works on traditional X11 WMs that don't intercept the client message
             xlib::XMoveWindow(display, xwindow, x, y);
+            xlib::XFlush(display);
+            XCloseDisplay(display);
+        }
+    }
 
+    // ─── set_size ────────────────────────────────────────────────────
+
+    pub fn set_size(&self, window: &Window, size: WindowSize) {
+        let (width, height) = size.dimensions();
+        if width == 0 || height == 0 {
+            // Fullscreen → use screen dimensions
+            if let Some((sw, sh)) = Self::get_screen_size() {
+                self.set_size_pixels(window, sw as u32, sh as u32);
+            }
+            return;
+        }
+        self.set_size_pixels(window, width, height);
+    }
+
+    pub fn set_size_pixels(&self, window: &Window, width: u32, height: u32) {
+        debug!("Resizing window to {}x{}", width, height);
+
+        #[cfg(target_os = "linux")]
+        Self::x11_resize_window(window, width, height);
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (window, width, height);
+            warn!("Programmatic resize not implemented for this OS");
+        }
+    }
+
+    /// Resize via _NET_MOVERESIZE_WINDOW (width+height flags) + XResizeWindow fallback.
+    #[cfg(target_os = "linux")]
+    fn x11_resize_window(window: &Window, width: u32, height: u32) {
+        unsafe {
+            let (display, xwindow) = match Self::x11_open(window) {
+                Some(v) => v,
+                None => return,
+            };
+
+            let screen = XDefaultScreen(display);
+            let root = XRootWindow(display, screen);
+
+            let atom_name = CString::new("_NET_MOVERESIZE_WINDOW").unwrap();
+            let net_moveresize = XInternAtom(display, atom_name.as_ptr(), 0);
+
+            if net_moveresize != 0 {
+                // source=2(pager), width_set(bit 10), height_set(bit 11), gravity=StaticGravity(10)
+                // x/y NOT set (bits 8,9 = 0) — position unchanged
+                let flags: i64 = (2 << 12) | (1 << 10) | (1 << 11) | 10;
+
+                let mut event: xlib::XEvent = std::mem::zeroed();
+                let mut msg: xlib::XClientMessageEvent = std::mem::zeroed();
+                msg.type_ = xlib::ClientMessage;
+                msg.window = xwindow;
+                msg.message_type = net_moveresize;
+                msg.format = 32;
+                msg.data.set_long(0, flags);
+                msg.data.set_long(1, 0); // x (not changed)
+                msg.data.set_long(2, 0); // y (not changed)
+                msg.data.set_long(3, width as i64);
+                msg.data.set_long(4, height as i64);
+                event.client_message = msg;
+
+                let mask = (xlib::SubstructureRedirectMask | xlib::SubstructureNotifyMask) as i64;
+                let result = XSendEvent(display, root, 0, mask, &mut event);
+
+                if result != 0 {
+                    debug!("Sent _NET_MOVERESIZE_WINDOW resize to {}x{} for 0x{:x}", width, height, xwindow);
+                } else {
+                    warn!("_NET_MOVERESIZE_WINDOW resize XSendEvent failed");
+                }
+            }
+
+            xlib::XResizeWindow(display, xwindow, width, height);
             xlib::XFlush(display);
             XCloseDisplay(display);
         }
@@ -174,22 +240,13 @@ impl WindowManager {
     }
 
     /// Toggle _NET_WM_STATE_ABOVE via client message.
-    /// Works through XWayland since compositors like KWin forward EWMH hints.
     #[cfg(target_os = "linux")]
     fn x11_set_always_on_top(window: &Window, enabled: bool) {
         unsafe {
-            let display = XOpenDisplay(ptr::null());
-            if display.is_null() {
-                error!("Failed to open X display for set_always_on_top");
-                return;
-            }
-
-            let xwindow = window.get_window_handle() as xlib::Window;
-            if xwindow == 0 {
-                error!("Got null window handle from minifb");
-                XCloseDisplay(display);
-                return;
-            }
+            let (display, xwindow) = match Self::x11_open(window) {
+                Some(v) => v,
+                None => return,
+            };
 
             let screen = XDefaultScreen(display);
             let root = XRootWindow(display, screen);
@@ -206,7 +263,6 @@ impl WindowManager {
                 return;
             }
 
-            // action: 0 = remove, 1 = add
             let action: i64 = if enabled { 1 } else { 0 };
 
             let mut event: xlib::XEvent = std::mem::zeroed();
@@ -218,7 +274,7 @@ impl WindowManager {
             msg.data.set_long(0, action);
             msg.data.set_long(1, net_wm_state_above as i64);
             msg.data.set_long(2, 0);
-            msg.data.set_long(3, 1); // source: normal application
+            msg.data.set_long(3, 1);
             msg.data.set_long(4, 0);
             event.client_message = msg;
 

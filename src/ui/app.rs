@@ -229,9 +229,15 @@ impl Application {
             }
             AppEvent::SetWindowSize(size) => {
                 self.state.current_window_size = size;
-                // Minifb doesn't allow easy runtime resizing via API for set_size?
-                // It relies on user resizing the window manually or recreation.
-                warn!("Programmatic SetWindowSize not fully supported in this backend. Please resize manually.");
+                self.window_manager.set_size(&self.window, size);
+
+                // Update config and save
+                self.state.config.config_mut().window_size = size;
+                let (w, h) = size.dimensions();
+                if w > 0 && h > 0 {
+                    self.state.actual_window_size = (w as usize, h as usize);
+                }
+                let _ = self.state.config.save();
             }
             AppEvent::Quit => {
                 self.state.quit_requested.store(true, Ordering::SeqCst);

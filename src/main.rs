@@ -18,12 +18,16 @@ fn main() {
     // threads are spawned or libraries initialized, which is safe.
     // =========================================================================
     #[cfg(target_os = "linux")]
-    {
+    let original_wayland_display = {
         use std::env;
 
-        // Force X11 backend for GTK/Clutter
-        // This ensures consistent behavior between dev and release builds
-        // on Wayland-based systems (apps run via XWayland)
+        // Force X11 backend for GTK/Clutter AND minifb
+        // minifb 0.27 auto-selects Wayland backend if WAYLAND_DISPLAY is set,
+        // which breaks X11-based window positioning and always-on-top.
+        // By removing WAYLAND_DISPLAY, minifb falls back to X11 (via XWayland).
+        let original = env::var("WAYLAND_DISPLAY").ok();
+        env::remove_var("WAYLAND_DISPLAY");
+
         env::set_var("GDK_BACKEND", "x11");
         env::set_var("CLUTTER_BACKEND", "x11");
 
@@ -45,7 +49,9 @@ fn main() {
                 eprintln!("WARNING: XInitThreads() failed - X11 threading may be unreliable");
             }
         }
-    }
+
+        original
+    };
 
     // Initialize the logger (after env vars are set so RUST_LOG can be overridden)
     init();
@@ -55,9 +61,9 @@ fn main() {
     {
         use std::env;
         log::info!(
-            "Display config: XDG_SESSION_TYPE={}, WAYLAND_DISPLAY={}, DISPLAY={}, GDK_BACKEND={}",
+            "Display config: XDG_SESSION_TYPE={}, WAYLAND_DISPLAY={} (removed to force X11), DISPLAY={}, GDK_BACKEND={}",
             env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unset".into()),
-            env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "unset".into()),
+            original_wayland_display.as_deref().unwrap_or("unset"),
             env::var("DISPLAY").unwrap_or_else(|_| "unset".into()),
             env::var("GDK_BACKEND").unwrap_or_else(|_| "unset".into()),
         );
