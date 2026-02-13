@@ -1,23 +1,23 @@
 always_on_top = true
 current_camera_index = 0
 is_streaming = true
-window_size = "Custom"
+window_size = "Small"
 start_minimized = false
-custom_window_width = 1280
-custom_window_height = 960
+custom_window_width = 640
+custom_window_height = 480
 window_x = 1280
-window_y = 600
+window_y = 0
 
 [hotkeys]
-move_right = "Ctrl+Alt+Right"
-move_top_left = "Ctrl+Alt+1"
 move_top = "Ctrl+Alt+Up"
-move_bottom_left = "Ctrl+Alt+3"
-move_top_right = "Ctrl+Alt+2"
 toggle_camera = "F9"
-move_bottom_right = "Ctrl+Alt+4"
-move_left = "Ctrl+Alt+Left"
+move_top_right = "Ctrl+Alt+2"
 move_bottom = "Ctrl+Alt+Down"
+move_left = "Ctrl+Alt+Left"
+move_right = "Ctrl+Alt+Right"
+move_bottom_right = "Ctrl+Alt+4"
+move_top_left = "Ctrl+Alt+1"
+move_bottom_left = "Ctrl+Alt+3"
 
 [camera]
 frame_rate = 30

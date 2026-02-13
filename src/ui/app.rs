@@ -24,6 +24,9 @@ pub struct Application {
     last_successful_frame_time: Instant,
     /// Time of last camera recovery attempt
     last_recovery_attempt: Option<Instant>,
+    /// Number of frames to skip before saving window size changes
+    /// This prevents overwriting saved config during window initialization
+    init_frame_count: u32,
 }
 
 impl Application {
@@ -60,6 +63,20 @@ impl Application {
             window_manager.set_position_coords(&window, x, y);
         }
 
+        // Restore window size from config if available
+        let saved_window_size = state.config.config().window_size;
+        match saved_window_size {
+            crate::config::WindowSize::Custom => {
+                // For Custom size, use the actual saved dimensions
+                let w = state.config.config().custom_window_width;
+                let h = state.config.config().custom_window_height;
+                window_manager.set_size_pixels(&window, w, h);
+            }
+            _ => {
+                window_manager.set_size(&window, saved_window_size);
+            }
+        }
+
         Ok(Self {
             window,
             state,
@@ -67,6 +84,7 @@ impl Application {
             window_manager,
             last_successful_frame_time: Instant::now(),
             last_recovery_attempt: None,
+            init_frame_count: 0,
         })
     }
 
@@ -109,15 +127,25 @@ impl Application {
             // Render
             self.render_frame();
 
-            // Handle window resize from minifb
-            let (new_w, new_h) = self.window.get_size();
-            if (new_w, new_h) != self.state.actual_window_size {
-                 self.state.actual_window_size = (new_w, new_h);
-                 // Save custom window size on resize
-                 self.state.config.config_mut().custom_window_width = new_w as u32;
-                 self.state.config.config_mut().custom_window_height = new_h as u32;
-                 self.state.config.config_mut().window_size = crate::config::WindowSize::Custom;
-                 let _ = self.state.config.save();
+            // Skip first few frames to allow window manager to settle
+            // This prevents overwriting saved config during window initialization
+            const INIT_FRAMES_TO_SKIP: u32 = 30; // ~0.5 seconds at 60fps
+            if self.init_frame_count < INIT_FRAMES_TO_SKIP {
+                self.init_frame_count += 1;
+                // Update actual_window_size without saving to config
+                let (new_w, new_h) = self.window.get_size();
+                self.state.actual_window_size = (new_w, new_h);
+            } else {
+                // Handle window resize from minifb (only after initialization)
+                let (new_w, new_h) = self.window.get_size();
+                if (new_w, new_h) != self.state.actual_window_size {
+                     self.state.actual_window_size = (new_w, new_h);
+                     // Save custom window size on resize
+                     self.state.config.config_mut().custom_window_width = new_w as u32;
+                     self.state.config.config_mut().custom_window_height = new_h as u32;
+                     self.state.config.config_mut().window_size = crate::config::WindowSize::Custom;
+                     let _ = self.state.config.save();
+                }
             }
 
             self.window.update();
