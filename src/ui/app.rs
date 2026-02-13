@@ -1,0 +1,242 @@
+use anyhow::Result;
+use log::{error, warn};
+use minifb::{Scale, ScaleMode, Window, WindowOptions};
+use std::sync::{
+    atomic::{Ordering},
+};
+use std::time::{Duration, Instant};
+
+use crate::ui::events::{AppEvent, WindowPosition};
+use crate::ui::state::State;
+use crate::ui::window_manager::WindowManager;
+
+pub struct Application {
+    window: Window,
+    state: State,
+    event_receiver: crossbeam_channel::Receiver<AppEvent>,
+    window_manager: WindowManager,
+}
+
+impl Application {
+    pub fn new() -> Result<Self> {
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        let state = State::new(sender.clone())?;
+
+        // Initialize window with current configuration
+        let (width, height) = state.actual_window_size;
+        
+        let mut window_options = WindowOptions::default();
+        window_options.resize = true;
+        window_options.scale = Scale::FitScreen;
+        window_options.scale_mode = ScaleMode::Stretch; // Matches previous behavior
+        window_options.borderless = state.borderless.load(Ordering::SeqCst);
+        window_options.topmost = state.always_on_top.load(Ordering::SeqCst);
+
+        let mut window = Window::new(
+            "Webcam Viewer",
+            width,
+            height,
+            window_options,
+        )?;
+
+        // Set initial position if possible (minifb 0.23+ supports set_position)
+        // Note: minifb window positioning is best-effort
+        window.set_target_fps(60);
+
+        Ok(Self {
+            window,
+            state,
+            event_receiver: receiver,
+            window_manager: WindowManager::new(),
+        })
+    }
+
+    pub fn run(mut self) {
+        // Initial setup for always on top if configured
+        if self.state.always_on_top.load(Ordering::SeqCst) {
+            self.window_manager.set_always_on_top(&mut self.window, true);
+        }
+
+        while self.window.is_open() && !self.state.quit_requested.load(Ordering::SeqCst) {
+            // Process GTK events (Tray)
+            #[cfg(target_os = "linux")]
+            {
+                let mut _gtk_events_processed = 0;
+                for _ in 0..5 { // Process a few events per frame
+                    if !gtk::events_pending() {
+                        break;
+                    }
+                    gtk::main_iteration_do(false);
+                    _gtk_events_processed += 1;
+                }
+            }
+
+            // Process Tray Events (via channel from GTK thread/callback)
+            // Also hotkey events come through here
+            while let Ok(event) = self.event_receiver.try_recv() {
+                self.handle_app_event(event);
+            }
+
+            // Check channel for Tray Menu events (minifb doesn't manage this, but tray-icon might have its own internal channel)
+            if let Some(tray) = &self.state.tray {
+                let receiver = tray_icon::menu::MenuEvent::receiver();
+                while let Ok(event) = receiver.try_recv() {
+                    if let Some(tray_event) = tray.handle_menu_event(event.id.0.as_str()) {
+                         tray.trigger_callback(tray_event);
+                    }
+                }
+            }
+
+            // Render
+            self.render_frame();
+
+            // Handle window resize from minifb
+            let (new_w, new_h) = self.window.get_size();
+            if (new_w, new_h) != self.state.actual_window_size {
+                 self.state.actual_window_size = (new_w, new_h);
+                 // config update could happen here if we want to save constantly, 
+                 // but let's stick to explicit resizing events or maybe just update state.
+                 // The previous code had debouncing. minifb handles resize fairly smoothly.
+                 // We will update the underlying buffer size in render_frame next pass if needed.
+            }
+
+            self.window.update();
+        }
+    }
+
+    fn render_frame(&mut self) {
+        let (width, height) = self.state.actual_window_size;
+        if width == 0 || height == 0 { return; }
+
+        if self.state.buffer.len() != width * height {
+             self.state.buffer.resize(width * height, 0);
+        }
+        
+        let mut _got_new_frame = false;
+        
+        // Attempt to fetch frame if streaming
+        if self.state.camera.is_streaming() {
+             match self.state.camera.try_get_frame(Duration::from_millis(16)) {
+                 Ok(Some(frame)) => {
+                     self.state.last_frame = Some(frame);
+                     self.state.last_frame_time = Instant::now();
+                     _got_new_frame = true;
+                 }
+                 Ok(None) => {
+                     // No new frame, reuse last
+                 }
+                 Err(e) => {
+                     error!("Camera error: {:?}", e);
+                 }
+             }
+        } else {
+             // Not streaming, fill black
+             self.state.buffer.fill(0xFF000000); // Black ARGB
+             self.window.update_with_buffer(&self.state.buffer, width, height).ok();
+             return;
+        }
+
+        // Draw last frame if available
+        if let Some(frame) = &self.state.last_frame {
+            // We need to scale or stretch the frame to the buffer
+            // Since minifb does stretching for us if we give it a buffer of a different size,
+            // we have two options:
+            // 1. Resize buffer to match camera frame, and let minifb stretch to window.
+            // 2. Resize buffer to match window, and manually scale camera frame to buffer.
+            
+            // Using Option 1 is faster and simpler (minifb/hardware scaling or fast software scaling).
+            // But we need to update the buffer size passed to update_with_buffer.
+            
+            let frame_width = frame.width() as usize;
+            let frame_height = frame.height() as usize;
+            
+            // Re-allocate buffer only if frame size changes (unlikely for webcam)
+            if self.state.buffer.len() != frame_width * frame_height {
+                self.state.buffer.resize(frame_width * frame_height, 0);
+            }
+            
+            // Convert RGB to u32 ARGB
+            let src = frame.as_raw();
+            for (i, pixel) in self.state.buffer.iter_mut().enumerate() {
+                 let r = src[i * 3] as u32;
+                 let g = src[i * 3 + 1] as u32;
+                 let b = src[i * 3 + 2] as u32;
+                 *pixel = 0xFF000000 | (r << 16) | (g << 8) | b;
+            }
+            
+            // Pass the frame-sized buffer to minifb, which will stretch it to the window size
+            self.window.update_with_buffer(&self.state.buffer, frame_width, frame_height).ok();
+            
+        } else {
+             // No frame yet
+             self.state.buffer.fill(0xFF000000);
+             self.window.update_with_buffer(&self.state.buffer, width, height).ok();
+        }
+    }
+
+    fn handle_app_event(&mut self, event: AppEvent) {
+        match event {
+            AppEvent::ShowWindow => {
+                 // minifb doesn't strictly support "hiding" in the same way, but we can minimize or just keep running.
+                 // Actually there isn't a generic cross-platform "hide" method in basic minifb. 
+                 // We can try to rely on OS specific hacks or just not render?
+                 // For now, let's just make sure it's updated. 
+                 // Note: minifb doesn't expose set_visible easily. 
+                 // We might have to recreate the window or accept limitation.
+                 // However, "restore" logic is usually implied.
+            }
+            AppEvent::HideWindow => {
+                 // Can't easily hide.
+            }
+            AppEvent::ToggleCamera => {
+                let _ = self.state.camera.toggle();
+            }
+            AppEvent::SetAlwaysOnTop(enabled) => {
+                self.state.always_on_top.store(enabled, Ordering::SeqCst);
+                self.window_manager.set_always_on_top(&mut self.window, enabled);
+                
+                self.state.config.config_mut().always_on_top = enabled;
+                let _ = self.state.config.save();
+            }
+            AppEvent::SetBorderless(enabled) => {
+                 // Runtime switching of borderless is tricky in minifb (requires recreation usually).
+                 // But we can update state.
+                 self.state.borderless.store(enabled, Ordering::SeqCst);
+                 // Note: Does not apply immediately without window recreation in most minifb backends
+                 warn!("SetBorderless not effective immediately in this simplified backend");
+            }
+            AppEvent::SelectCamera(index) => {
+                if index < self.state.available_cameras.len() {
+                    let _ = self.state.camera.set_camera(index);
+                }
+            }
+            AppEvent::MoveWindowTop | AppEvent::MoveWindowBottom | 
+            AppEvent::MoveWindowLeft | AppEvent::MoveWindowRight |
+            AppEvent::MoveWindowTopLeft | AppEvent::MoveWindowTopRight |
+            AppEvent::MoveWindowBottomLeft | AppEvent::MoveWindowBottomRight => {
+                let pos_enum = match event {
+                    AppEvent::MoveWindowTop => WindowPosition::Top,
+                    AppEvent::MoveWindowBottom => WindowPosition::Bottom,
+                    AppEvent::MoveWindowLeft => WindowPosition::Left,
+                    AppEvent::MoveWindowRight => WindowPosition::Right,
+                    AppEvent::MoveWindowTopLeft => WindowPosition::TopLeft,
+                    AppEvent::MoveWindowTopRight => WindowPosition::TopRight,
+                    AppEvent::MoveWindowBottomLeft => WindowPosition::BottomLeft,
+                    AppEvent::MoveWindowBottomRight => WindowPosition::BottomRight,
+                    _ => unreachable!(),
+                };
+                self.window_manager.set_position(&mut self.window, pos_enum);
+            }
+            AppEvent::SetWindowSize(size) => {
+                self.state.current_window_size = size;
+                // Minifb doesn't allow easy runtime resizing via API for set_size?
+                // It relies on user resizing the window manually or recreation.
+                warn!("Programmatic SetWindowSize not fully supported in this backend. Please resize manually.");
+            }
+            AppEvent::Quit => {
+                self.state.quit_requested.store(true, Ordering::SeqCst);
+                let _ = self.state.camera.stop();
+            }
+        }
+    }
+}

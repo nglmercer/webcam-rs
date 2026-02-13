@@ -2,7 +2,6 @@ mod camera;
 mod config;
 mod hotkeys;
 mod logger;
-mod platform;
 mod tray;
 mod ui;
 
@@ -22,29 +21,16 @@ fn main() {
     {
         use std::env;
 
-        // Force X11 backend for all components (GTK, winit, GDK, Clutter)
+        // Force X11 backend for GTK/Clutter
         // This ensures consistent behavior between dev and release builds
         // on Wayland-based systems (apps run via XWayland)
         env::set_var("GDK_BACKEND", "x11");
         env::set_var("CLUTTER_BACKEND", "x11");
-        env::set_var("WINIT_UNIX_BACKEND", "x11");
-
-        // Force wgpu to prefer OpenGL over Vulkan for better XWayland compatibility
-        // Vulkan on XWayland can have issues with surface creation in release builds
-        if env::var("WGPU_BACKEND").is_err() {
-            env::set_var("WGPU_BACKEND", "gl");
-        }
-
-        // Disable Vulkan validation layers in release to avoid overhead
-        if !cfg!(debug_assertions) && env::var("VK_INSTANCE_LAYERS").is_err() {
-            env::set_var("VK_INSTANCE_LAYERS", "");
-        }
 
         // CRITICAL: Initialize X11 thread support BEFORE any X11 operations.
         // This is required because multiple threads access X11:
-        //   - Main thread: winit event loop + GTK
+        //   - Main thread: GTK + windowing
         //   - Hotkey thread: rdev::listen (uses X11 for global key capture)
-        //   - wgpu/pixels: may use X11 for GPU surface
         //
         // Without XInitThreads(), the app can crash randomly with:
         //   - SIGQUIT / SIGABRT
@@ -69,13 +55,11 @@ fn main() {
     {
         use std::env;
         log::info!(
-            "Display config: XDG_SESSION_TYPE={}, WAYLAND_DISPLAY={}, DISPLAY={}, GDK_BACKEND={}, WINIT_UNIX_BACKEND={}, WGPU_BACKEND={}",
+            "Display config: XDG_SESSION_TYPE={}, WAYLAND_DISPLAY={}, DISPLAY={}, GDK_BACKEND={}",
             env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unset".into()),
             env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "unset".into()),
             env::var("DISPLAY").unwrap_or_else(|_| "unset".into()),
             env::var("GDK_BACKEND").unwrap_or_else(|_| "unset".into()),
-            env::var("WINIT_UNIX_BACKEND").unwrap_or_else(|_| "unset".into()),
-            env::var("WGPU_BACKEND").unwrap_or_else(|_| "unset".into()),
         );
     }
 
