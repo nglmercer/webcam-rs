@@ -1,5 +1,5 @@
 use anyhow::Result;
-use log::{error, warn};
+use log::{error, info, warn};
 use minifb::{Scale, ScaleMode, Window, WindowOptions};
 use std::sync::{
     atomic::{Ordering},
@@ -10,11 +10,20 @@ use crate::ui::events::{AppEvent, WindowPosition};
 use crate::ui::state::State;
 use crate::ui::window_manager::WindowManager;
 
+/// Maximum time without receiving a new frame before attempting camera recovery
+const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// Minimum time between camera recovery attempts
+const RECOVERY_COOLDOWN: Duration = Duration::from_secs(2);
+
 pub struct Application {
     window: Window,
     state: State,
     event_receiver: crossbeam_channel::Receiver<AppEvent>,
     window_manager: WindowManager,
+    /// Time of last successful frame received
+    last_successful_frame_time: Instant,
+    /// Time of last camera recovery attempt
+    last_recovery_attempt: Option<Instant>,
 }
 
 impl Application {
@@ -48,6 +57,8 @@ impl Application {
             state,
             event_receiver: receiver,
             window_manager: WindowManager::new(),
+            last_successful_frame_time: Instant::now(),
+            last_recovery_attempt: None,
         })
     }
 
@@ -112,17 +123,48 @@ impl Application {
              self.state.buffer.resize(width * height, 0);
         }
         
-        let mut _got_new_frame = false;
-        
         // Attempt to fetch frame if streaming
         if self.state.camera.is_streaming() {
              match self.state.camera.try_get_frame(Duration::from_millis(16)) {
                  Ok(Some(frame)) => {
                      self.state.last_frame = Some(frame);
                      self.state.last_frame_time = Instant::now();
-                     _got_new_frame = true;
+                     self.last_successful_frame_time = Instant::now();
                  }
                  Ok(None) => {
+                     // Check if we need to attempt camera recovery
+                     let time_since_last_frame = Instant::now().duration_since(self.last_successful_frame_time);
+                     
+                     if time_since_last_frame > FRAME_TIMEOUT {
+                         // Too long without a frame - check if we can attempt recovery
+                         let can_retry = match self.last_recovery_attempt {
+                             Some(last_attempt) => {
+                                 Instant::now().duration_since(last_attempt) > RECOVERY_COOLDOWN
+                             }
+                             None => true,
+                         };
+                         
+                         if can_retry {
+                             warn!("No frames received for {:?}, attempting camera recovery", time_since_last_frame);
+                             self.last_recovery_attempt = Some(Instant::now());
+                             
+                             // Try to restart the camera
+                             let current_index = self.state.camera.current_camera_index();
+                             if let Err(e) = self.state.camera.stop() {
+                                 error!("Failed to stop camera during recovery: {:?}", e);
+                             }
+                             
+                             // Small delay before restarting
+                             std::thread::sleep(Duration::from_millis(100));
+                             
+                             if let Err(e) = self.state.camera.start(current_index) {
+                                 error!("Failed to restart camera during recovery: {:?}", e);
+                             } else {
+                                 info!("Camera recovery successful");
+                                 self.last_successful_frame_time = Instant::now();
+                             }
+                         }
+                     }
                      // No new frame, reuse last
                  }
                  Err(e) => {

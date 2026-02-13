@@ -5,7 +5,7 @@ use nokhwa::buffer::Buffer;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
 use nokhwa::CallbackCamera;
-use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -109,25 +109,12 @@ impl CameraManager {
     }
 
     /// Get the latest frame, discarding any buffered frames to avoid desynchronization
-    /// Returns None if timeout occurs or channel is disconnected
-    pub fn try_get_frame(&mut self, timeout: Duration) -> Result<Option<RgbImage>> {
+    /// Returns None if no frame is available (non-blocking)
+    pub fn try_get_frame(&mut self, _timeout: Duration) -> Result<Option<RgbImage>> {
         if let Some(rx) = &self.frame_rx {
-            // First, try to get the initial frame with timeout
-            let initial_frame = match rx.recv_timeout(timeout) {
-                Ok(frame) => Some(frame),
-                Err(RecvTimeoutError::Timeout) => {
-                    // Timeout is normal when waiting for frames - don't log
-                    return Ok(None);
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    warn!("Frame channel disconnected");
-                    self.frame_rx = None;
-                    return Ok(None);
-                }
-            };
-
-            // Now drain any additional frames that have accumulated, keeping only the latest
-            let mut latest_frame = initial_frame;
+            // Non-blocking: drain all available frames, keeping only the latest
+            let mut latest_frame: Option<RgbImage> = None;
+            
             loop {
                 match rx.try_recv() {
                     Ok(frame) => {
@@ -135,12 +122,13 @@ impl CameraManager {
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        warn!("Frame channel disconnected during drain");
+                        warn!("Frame channel disconnected");
                         self.frame_rx = None;
                         break;
                     }
                 }
             }
+            
             Ok(latest_frame)
         } else {
             // No frame receiver - camera not streaming
@@ -176,10 +164,11 @@ impl CameraManager {
             RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
         debug!("Requested format: {:?}", requested);
 
-        // Use bounded channel with small capacity to prevent frame accumulation
-        let (tx, rx) = mpsc::sync_channel(1);
+        // Use bounded channel with capacity 2 to prevent frame loss
+        // This gives a small buffer for frames while avoiding memory buildup
+        let (tx, rx) = mpsc::sync_channel(2);
         self.frame_rx = Some(rx);
-        debug!("Created frame channel with capacity 1");
+        debug!("Created frame channel with capacity 2");
 
         let mut camera = CallbackCamera::new(camera_index, requested, move |frame: Buffer| {
             // Use decode_image to properly convert the frame to RGB format
@@ -194,8 +183,12 @@ impl CameraManager {
                     if let Some(rgb_image) =
                         image::ImageBuffer::from_raw(width, height, raw_bytes.to_vec())
                     {
-                        // Use try_send to avoid blocking if buffer is full
-                        let _ = tx.try_send(rgb_image);
+                        // Use send instead of try_send to ensure frames aren't dropped
+                        // The channel capacity (2) provides backpressure
+                        if let Err(e) = tx.send(rgb_image) {
+                            // Channel closed or full - this shouldn't happen with capacity 2
+                            warn!("Error sending frame to channel: {:?}", e);
+                        }
                     }
                 }
                 Err(e) => {
