@@ -14,7 +14,7 @@ use crate::ui::events::WindowPosition;
 use crate::config::WindowSize;
 
 pub struct WindowManager {
-    last_position: Option<(isize, isize)>,
+    last_position: Option<(i32, i32)>,
 }
 
 impl WindowManager {
@@ -22,6 +22,24 @@ impl WindowManager {
         Self {
             last_position: None,
         }
+    }
+
+    /// Get the last known position of the window
+    pub fn get_last_position(&self) -> Option<(i32, i32)> {
+        self.last_position
+    }
+
+    /// Set window position to specific coordinates
+    pub fn set_position_coords(&mut self, window: &Window, x: i32, y: i32) {
+        debug!("Moving window to coordinates ({}, {})", x, y);
+
+        #[cfg(target_os = "linux")]
+        Self::x11_move_window(window, x, y);
+
+        #[cfg(not(target_os = "linux"))]
+        window.set_position(x as isize, y as isize);
+
+        self.last_position = Some((x, y));
     }
 
     // ─── Screen Size ─────────────────────────────────────────────────
@@ -101,7 +119,7 @@ impl WindowManager {
         #[cfg(not(target_os = "linux"))]
         window.set_position(x as isize, y as isize);
 
-        self.last_position = Some((x as isize, y as isize));
+        self.last_position = Some((x, y));
     }
 
     /// Move window via _NET_MOVERESIZE_WINDOW + XMoveWindow fallback.

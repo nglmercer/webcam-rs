@@ -116,6 +116,8 @@ impl Default for Config {
             camera: CameraSettings::default(), // 720p 30fps
             custom_window_width: 1280,
             custom_window_height: 720,
+            window_x: None,
+            window_y: None,
         }
     }
 }

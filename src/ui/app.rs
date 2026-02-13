@@ -52,11 +52,19 @@ impl Application {
         // Note: minifb window positioning is best-effort
         window.set_target_fps(60);
 
+        let mut window_manager = WindowManager::new();
+        
+        // Restore window position from config if available
+        let saved_position = state.config.config().window_x.zip(state.config.config().window_y);
+        if let Some((x, y)) = saved_position {
+            window_manager.set_position_coords(&window, x, y);
+        }
+
         Ok(Self {
             window,
             state,
             event_receiver: receiver,
-            window_manager: WindowManager::new(),
+            window_manager,
             last_successful_frame_time: Instant::now(),
             last_recovery_attempt: None,
         })
@@ -105,13 +113,21 @@ impl Application {
             let (new_w, new_h) = self.window.get_size();
             if (new_w, new_h) != self.state.actual_window_size {
                  self.state.actual_window_size = (new_w, new_h);
-                 // config update could happen here if we want to save constantly, 
-                 // but let's stick to explicit resizing events or maybe just update state.
-                 // The previous code had debouncing. minifb handles resize fairly smoothly.
-                 // We will update the underlying buffer size in render_frame next pass if needed.
+                 // Save custom window size on resize
+                 self.state.config.config_mut().custom_window_width = new_w as u32;
+                 self.state.config.config_mut().custom_window_height = new_h as u32;
+                 self.state.config.config_mut().window_size = crate::config::WindowSize::Custom;
+                 let _ = self.state.config.save();
             }
 
             self.window.update();
+        }
+        
+        // Save window position on exit
+        if let Some((x, y)) = self.window_manager.get_last_position() {
+            self.state.config.config_mut().window_x = Some(x);
+            self.state.config.config_mut().window_y = Some(y);
+            let _ = self.state.config.save();
         }
     }
 
@@ -284,6 +300,13 @@ impl Application {
                     _ => unreachable!(),
                 };
                 self.window_manager.set_position(&mut self.window, pos_enum);
+                
+                // Save window position to config
+                if let Some((x, y)) = self.window_manager.get_last_position() {
+                    self.state.config.config_mut().window_x = Some(x);
+                    self.state.config.config_mut().window_y = Some(y);
+                    let _ = self.state.config.save();
+                }
             }
             AppEvent::SetWindowSize(size) => {
                 self.state.current_window_size = size;
@@ -299,6 +322,9 @@ impl Application {
                 let (w, h) = size.dimensions();
                 if w > 0 && h > 0 {
                     self.state.actual_window_size = (w as usize, h as usize);
+                    // Also save custom dimensions for restoration
+                    self.state.config.config_mut().custom_window_width = w;
+                    self.state.config.config_mut().custom_window_height = h;
                 }
                 let _ = self.state.config.save();
             }
